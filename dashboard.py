@@ -1,0 +1,275 @@
+import re
+import subprocess
+import sys
+
+from flask import Flask, jsonify, render_template, request
+
+import config
+from db import DatabaseService
+from db.schema import FLAG_BUY_CANDIDATE, FLAG_WATCHLIST
+
+app = Flask(__name__)
+db  = DatabaseService(config.DB_PATH)
+
+LOG_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\s+(\w+)\s+(.+)$")
+
+
+# ── Pages ─────────────────────────────────────────────────────────────────────
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+# ── API ───────────────────────────────────────────────────────────────────────
+
+@app.route("/api/scan")
+def api_scan():
+    buy   = [_ticker_row(r) for r in db.get_flagged_tickers(FLAG_BUY_CANDIDATE)]
+    watch = [_ticker_row(r) for r in db.get_flagged_tickers(FLAG_WATCHLIST)]
+    stats = db.get_scan_stats()
+    history = db.get_scan_history()
+    stats["last_scan"] = dict(history[0]) if history else None
+    return jsonify({"buy": buy, "watch": watch, "stats": stats})
+
+
+@app.route("/api/watchlist")
+def api_watchlist():
+    return jsonify([_watchlist_row(r) for r in db.get_watchlist_with_financials()])
+
+
+@app.route("/api/watchlist", methods=["POST"])
+def api_watchlist_add():
+    body   = request.get_json(force=True, silent=True) or {}
+    ticker = (body.get("ticker") or "").strip().upper()
+    note   = (body.get("note") or "").strip() or None
+    if not ticker:
+        return jsonify({"error": "ticker required"}), 400
+    db.add_to_watchlist(ticker, note)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/watchlist/<ticker>", methods=["DELETE"])
+def api_watchlist_remove(ticker):
+    db.remove_from_watchlist(ticker)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/holdings")
+def api_holdings():
+    return jsonify([_holding_row(r) for r in db.get_holdings_with_financials()])
+
+
+@app.route("/api/status")
+def api_status():
+    active = db.get_active_scan()
+    if not active:
+        history = db.get_scan_history()
+        last = dict(history[0]) if history else None
+        return jsonify({"active": False, "last": last})
+
+    total     = active["total_tickers"] or 0
+    processed = active["processed_tickers"] or 0
+    pct       = round(100 * processed / total, 1) if total else 0
+
+    cur = None
+    if active["last_ticker_id"]:
+        row = db.get_ticker_by_id(active["last_ticker_id"])
+        cur = row["ticker"] if row else None
+
+    return jsonify({
+        "active":         True,
+        "scan_id":        active["scan_id"],
+        "status":         active["status"],
+        "processed":      processed,
+        "total":          total,
+        "pct":            pct,
+        "stop_requested": bool(active["stop_requested"]),
+        "started_at":     active["started_at"],
+        "paused_at":      active["paused_at"],
+        "cur":            cur,
+    })
+
+
+@app.route("/api/stop", methods=["POST"])
+def api_stop():
+    active = db.get_active_scan()
+    if not active:
+        # batch_runner may not have written DB state yet — check recent history
+        history = db.get_scan_history()
+        if history and dict(history[0])["status"] == "running":
+            active = history[0]
+    if not active:
+        return jsonify({"error": "No running scan found"}), 400
+    db.request_stop(active["scan_id"])
+    return jsonify({"ok": True, "scan_id": active["scan_id"]})
+
+
+@app.route("/api/start", methods=["POST"])
+def api_start():
+    active = db.get_active_scan()
+    if active and active["status"] == "running":
+        return jsonify({"error": "Scan already running"}), 400
+    subprocess.Popen(
+        [sys.executable, str(config.BASE_DIR / "batch_runner.py")],
+        creationflags=subprocess.CREATE_NEW_CONSOLE,
+        cwd=str(config.BASE_DIR),
+    )
+    return jsonify({"ok": True})
+
+
+@app.route("/api/wipe", methods=["POST"])
+def api_wipe():
+    active = db.get_active_scan()
+    if active and active["status"] == "running":
+        return jsonify({"error": "Cannot wipe while a scan is running"}), 400
+    db.wipe_scan_data()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/holdings", methods=["POST"])
+def api_holdings_add():
+    body = request.get_json(force=True, silent=True) or {}
+    ticker = (body.get("ticker") or "").strip().upper()
+    shares = body.get("shares")
+    cost   = body.get("avg_buy_price")
+    if not ticker:
+        return jsonify({"error": "ticker required"}), 400
+    try:
+        shares = float(shares)
+        cost   = float(cost)
+    except (TypeError, ValueError):
+        return jsonify({"error": "shares and avg_buy_price must be numbers"}), 400
+    row_id = db.insert_holding(ticker, shares, cost)
+    return jsonify({"ok": True, "id": row_id})
+
+
+@app.route("/api/holdings/<int:holding_id>", methods=["DELETE"])
+def api_holdings_delete(holding_id):
+    db.delete_holding(holding_id)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/browse")
+def api_browse():
+    flag  = request.args.get("flag") or None
+    q     = request.args.get("q") or None
+    limit = min(int(request.args.get("limit", 500)), 1000)
+    rows  = db.browse_tickers(flag=flag, q=q, limit=limit)
+    return jsonify([_browse_row(r) for r in rows])
+
+
+@app.route("/api/log")
+def api_log():
+    return jsonify(_parse_log())
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _ticker_row(r):
+    return {
+        "sym":      r["ticker"],
+        "name":     r["company_name"] or r["ticker"],
+        "sector":   r["sector"] or "—",
+        "exchange": r["exchange"] or "—",
+        "peg":      r["peg_ratio"],
+        "pe":       r["pe_ratio"],
+        "eps_yoy":  r["eps_growth_yoy"],
+        "eps_cagr": r["eps_growth_cagr"],
+        "rev_yoy":  r["revenue_growth_yoy"],
+        "mcap":     r["market_cap"],
+        "volume":   r["avg_volume"],
+        "de":       r["debt_equity"],
+        "signal":   "buy" if r["flag"] == FLAG_BUY_CANDIDATE else "watch",
+        "notes":    r["notes"],
+        "scan_date":r["scan_date"],
+    }
+
+
+def _watchlist_row(r):
+    flag   = r["flag"] or "UNSCANNED"
+    signal = {"BUY_CANDIDATE": "buy", "WATCHLIST": "watch"}.get(flag, "none")
+    return {
+        "sym":      r["ticker"],
+        "name":     r["company_name"] or r["ticker"],
+        "sector":   r["sector"] or "—",
+        "exchange": r["exchange"] or "—",
+        "peg":      r["peg_ratio"],
+        "pe":       r["pe_ratio"],
+        "eps_yoy":  r["eps_growth_yoy"],
+        "rev_yoy":  r["revenue_growth_yoy"],
+        "mcap":     r["market_cap"],
+        "de":       r["debt_equity"],
+        "flag":     flag,
+        "signal":   signal,
+        "note":     r["note"],
+        "added_date": r["added_date"],
+    }
+
+
+def _holding_row(r):
+    flag   = r["flag"]
+    status = "buy" if flag == FLAG_BUY_CANDIDATE else ("watch" if flag == FLAG_WATCHLIST else "none")
+    return {
+        "id":      r["id"],
+        "sym":     r["ticker"],
+        "name":    r["company_name"] or r["ticker"],
+        "sector":  r["sector"] or "—",
+        "shares":  r["shares"],
+        "cost":    r["avg_buy_price"],
+        "peg":     r["peg_ratio"],
+        "pe":      r["pe_ratio"],
+        "eps_ttm": r["eps_ttm"],
+        "eps_yoy": r["eps_growth_yoy"],
+        "rev_yoy": r["revenue_growth_yoy"],
+        "de":      r["debt_equity"],
+        "status":  status,
+    }
+
+
+def _browse_row(r):
+    flag = r["flag"] or "PASS"
+    signal = {"BUY_CANDIDATE": "buy", "WATCHLIST": "watch"}.get(flag, "none")
+    return {
+        "sym":      r["ticker"],
+        "name":     r["company_name"] or r["ticker"],
+        "sector":   r["sector"] or "—",
+        "exchange": r["exchange"] or "—",
+        "peg":      r["peg_ratio"],
+        "pe":       r["pe_ratio"],
+        "eps_yoy":  r["eps_growth_yoy"],
+        "eps_cagr": r["eps_growth_cagr"],
+        "rev_yoy":  r["revenue_growth_yoy"],
+        "mcap":     r["market_cap"],
+        "volume":   r["avg_volume"],
+        "de":       r["debt_equity"],
+        "flag":     flag,
+        "signal":   signal,
+        "notes":    r["notes"],
+        "scan_date":r["scan_date"],
+    }
+
+
+def _parse_log(n: int = 300) -> list[dict]:
+    path = config.BASE_DIR / "data" / "scan.log"
+    if not path.exists():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    result = []
+    for line in reversed(lines[-n:]):
+        m = LOG_RE.match(line.strip())
+        if not m:
+            continue
+        ts, lvl, msg = m.groups()
+        level_map = {"INFO": "info", "WARNING": "warn", "ERROR": "err", "DEBUG": "info"}
+        normalized = level_map.get(lvl, "info")
+        if normalized == "info" and any(kw in msg for kw in ("complete", "Done", "loaded", "Applied", "Resuming", "Starting")):
+            normalized = "ok"
+        result.append({"t": ts, "lvl": normalized, "msg": msg.strip()})
+    return result
+
+
+if __name__ == "__main__":
+    db.initialize()
+    print("Dashboard running at http://localhost:5000")
+    app.run(host="0.0.0.0", port=5000, debug=False)

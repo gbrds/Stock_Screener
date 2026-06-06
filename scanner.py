@@ -1,0 +1,207 @@
+import logging
+import math
+from datetime import date
+
+import yfinance as yf
+
+import config
+from db import DatabaseService
+from db import schema
+
+log = logging.getLogger(__name__)
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+
+def _safe_float(val) -> float | None:
+    if val is None:
+        return None
+    try:
+        f = float(val)
+        return None if (math.isnan(f) or math.isinf(f)) else f
+    except (TypeError, ValueError):
+        return None
+
+
+def _safe_div(a, b) -> float | None:
+    if a is None or b is None or b == 0:
+        return None
+    return a / b
+
+
+def _extract_eps_history(fin_df) -> list[float]:
+    """Annual Diluted EPS values, newest first, NaN dropped."""
+    if fin_df is None or fin_df.empty or 'Diluted EPS' not in fin_df.index:
+        return []
+    return [float(v) for v in fin_df.loc['Diluted EPS'].dropna().values]
+
+
+def _extract_fcf(cashflow_df) -> float | None:
+    """Most recent annual Free Cash Flow from the cashflow statement."""
+    if cashflow_df is None or cashflow_df.empty or 'Free Cash Flow' not in cashflow_df.index:
+        return None
+    series = cashflow_df.loc['Free Cash Flow'].dropna()
+    return _safe_float(series.iloc[0]) if not series.empty else None
+
+
+def _calc_eps_growth(eps_history: list[float]) -> tuple:
+    """
+    eps_history: annual EPS values newest first.
+    Returns (yoy, cagr, avg). Any metric that can't be calculated is None.
+    Only positive EPS values are used — negative/zero base years break growth math.
+    """
+    valid = [e for e in eps_history if e and e > 0]
+    if len(valid) < 2:
+        return None, None, None
+
+    newest, prev, oldest = valid[0], valid[1], valid[-1]
+    n = len(valid) - 1
+
+    yoy  = (newest - prev) / abs(prev)
+    cagr = (newest / oldest) ** (1 / n) - 1 if oldest > 0 else None
+    yoy_rates = [
+        (valid[i] - valid[i + 1]) / abs(valid[i + 1])
+        for i in range(len(valid) - 1)
+        if valid[i + 1] != 0
+    ]
+    avg = sum(yoy_rates) / len(yoy_rates) if yoy_rates else None
+
+    return yoy, cagr, avg
+
+
+def _calc_peg(pe: float | None, eps_growth: float | None) -> float | None:
+    """PEG = P/E ÷ (EPS growth as %). Returns None if growth ≤ 0."""
+    if pe is None or eps_growth is None or eps_growth <= 0:
+        return None
+    return pe / (eps_growth * 100)
+
+
+# ── Core pull ─────────────────────────────────────────────────────────────────
+
+def pull_ticker_data(symbol: str) -> tuple | None:
+    """
+    Pull and process yfinance data for one symbol.
+    Returns (financials_dict, sector, industry) or None if unusable.
+    """
+    try:
+        t    = yf.Ticker(symbol)
+        info = t.info
+
+        if not info or info.get('quoteType') != 'EQUITY' or info.get('marketCap') is None:
+            log.debug("%s: skipped — quoteType=%s", symbol, info.get('quoteType'))
+            return None
+
+        try:
+            eps_history = _extract_eps_history(t.financials)
+        except Exception:
+            eps_history = []
+
+        if len([e for e in eps_history if e and e > 0]) < config.MIN_FISCAL_YEARS:
+            log.debug("%s: skipped — insufficient EPS history (%d years)", symbol, len(eps_history))
+            return None
+
+        try:
+            fcf = _extract_fcf(t.cashflow)
+        except Exception:
+            fcf = None
+
+        eps_yoy, eps_cagr, eps_avg = _calc_eps_growth(eps_history)
+        pe         = _safe_float(info.get('trailingPE'))
+        forward_pe = _safe_float(info.get('forwardPE'))
+
+        data = {
+            'scan_date':          date.today().isoformat(),
+            'pe_ratio':           pe,
+            'eps_ttm':            _safe_float(info.get('trailingEps')),
+            'eps_growth_yoy':     eps_yoy,
+            'eps_growth_cagr':    eps_cagr,
+            'eps_growth_avg':     eps_avg,
+            'peg_ratio':          _calc_peg(pe, eps_yoy),
+            'peg_ratio_forward':  _calc_peg(forward_pe, eps_yoy),
+            'revenue_ttm':        _safe_float(info.get('totalRevenue')),
+            'revenue_growth_yoy': _safe_float(info.get('revenueGrowth')),
+            'debt_equity':        _safe_div(_safe_float(info.get('debtToEquity')), 100),
+            'free_cash_flow':     fcf,
+            'market_cap':         _safe_float(info.get('marketCap')),
+            'avg_volume':         info.get('averageVolume'),
+            'gross_margins':      _safe_float(info.get('grossMargins')),
+            'operating_margins':  _safe_float(info.get('operatingMargins')),
+            'return_on_equity':   _safe_float(info.get('returnOnEquity')),
+        }
+
+        return data, info.get('sector'), info.get('industry')
+
+    except Exception as e:
+        log.warning("%s: pull failed — %s", symbol, e)
+        return None
+
+
+# ── Single ticker scan ────────────────────────────────────────────────────────
+
+def scan_ticker(symbol: str, ticker_id: int, db: DatabaseService) -> str:
+    """
+    Scan one ticker: pull data, store financials, update ticker metadata.
+    Returns 'OK', 'SKIP', or 'ERROR'.
+      OK   — financials stored successfully
+      SKIP — no usable data (sets FLAG_ERROR in DB) or already scanned today
+      ERROR — unexpected exception in DB operations
+    """
+    try:
+        result = pull_ticker_data(symbol)
+
+        if result is None:
+            db.upsert_flag(ticker_id, schema.FLAG_ERROR, notes="No usable data from yfinance")
+            return 'SKIP'
+
+        data, sector, industry = result
+        db.update_ticker_metadata(ticker_id, sector, industry)
+
+        row_id = db.insert_financials(ticker_id, data)
+        if not row_id:
+            return 'SKIP'  # UNIQUE(ticker_id, scan_date) conflict — already scanned today
+
+        return 'OK'
+
+    except Exception as e:
+        log.error("%s: DB error — %s", symbol, e)
+        return 'ERROR'
+
+
+# ── Test run ──────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s  %(levelname)-7s  %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+    db = DatabaseService(config.DB_PATH)
+    db.initialize()
+
+    all_tickers = [r for r in db.get_all_tickers() if r['ticker'] != 'TEST']
+    sample      = all_tickers[:30]
+
+    log.info("Testing scanner on %d tickers...\n", len(sample))
+    counts = {'OK': 0, 'SKIP': 0, 'ERROR': 0}
+
+    for row in sample:
+        status = scan_ticker(row['ticker'], row['id'], db)
+        counts[status] += 1
+        fin = db.get_latest_financials(row['id'])
+        if fin:
+            log.info(
+                "  %-10s OK    pe=%-7s peg=%-6s eps_yoy=%-7s mcap=%s",
+                row['ticker'],
+                f"{fin['pe_ratio']:.1f}" if fin['pe_ratio'] else "N/A",
+                f"{fin['peg_ratio']:.2f}" if fin['peg_ratio'] else "N/A",
+                f"{fin['eps_growth_yoy']:.0%}" if fin['eps_growth_yoy'] else "N/A",
+                f"{fin['market_cap']:.2e}" if fin['market_cap'] else "N/A",
+            )
+        else:
+            log.info("  %-10s %s", row['ticker'], status)
+
+    print(
+        f"\nResults — {len(sample)} tickers:  "
+        f"OK={counts['OK']}  SKIP={counts['SKIP']}  ERROR={counts['ERROR']}"
+    )
