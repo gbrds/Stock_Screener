@@ -290,7 +290,7 @@ function Holdings({ rows, query, rowStyle, onSelect, selected, onDelete }) {
 const FLAG_LABELS = { ALL: 'All', BUY_CANDIDATE: 'Buy', WATCHLIST: 'Watch', PASS: 'Pass', ERROR: 'Error' };
 const FLAG_COLORS = { BUY_CANDIDATE: 'var(--green)', WATCHLIST: 'var(--yellow)', PASS: 'var(--text-dim)', ERROR: 'var(--red)', ALL: 'var(--text-dim)' };
 
-function Browse({ rows, query, rowStyle, onSelect, selected, flagFilter, onFlagFilter, total }) {
+function Browse({ rows, query, rowStyle, onSelect, selected, flagFilter, onFlagFilter, total, page, totalPages, onPage }) {
   const { sort, onSort, sorted } = useSort('peg', 'asc');
   const filtered = useMemo(() => sorted(rows || []), [rows, sort]);
 
@@ -307,7 +307,7 @@ function Browse({ rows, query, rowStyle, onSelect, selected, flagFilter, onFlagF
           </span>
         ))}
         <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-faint)', fontFamily: 'var(--mono)' }}>
-          {filtered.length} shown · {total.toLocaleString()} total scanned
+          {filtered.length} shown · {total.toLocaleString()} matching
         </span>
       </div>
       <table className="data">
@@ -355,6 +355,19 @@ function Browse({ rows, query, rowStyle, onSelect, selected, flagFilter, onFlagF
           )}
         </tbody>
       </table>
+      {totalPages > 1 && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 12,
+          padding: '10px 22px', borderTop: '1px solid var(--border)',
+          background: 'var(--panel)', fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--text-dim)',
+        }}>
+          <button className="btn" style={{ padding: '4px 14px', fontSize: 11 }}
+                  disabled={page === 0} onClick={() => onPage(page - 1)}>← Prev</button>
+          <span>Page {page + 1} of {totalPages}</span>
+          <button className="btn" style={{ padding: '4px 14px', fontSize: 11 }}
+                  disabled={page >= totalPages - 1} onClick={() => onPage(page + 1)}>Next →</button>
+        </div>
+      )}
     </div>
   );
 }

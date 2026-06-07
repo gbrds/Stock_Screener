@@ -353,6 +353,9 @@ function App() {
   const [showWatchModal, setShowWatchModal] = useState(false);
   const [browseRows,     setBrowseRows]     = useState([]);
   const [browseFlag,     setBrowseFlag]     = useState('ALL');
+  const [browsePage,     setBrowsePage]     = useState(0);
+  const [browseTotal,    setBrowseTotal]    = useState(0);
+  const PAGE_SIZE = 100;
 
   const pollRef = useRef(null);
   const viewRef = useRef(view);
@@ -388,13 +391,13 @@ function App() {
       .then(setWatchRows)
       .catch(() => {});
 
-  const fetchBrowse = (flag = browseFlag, q = query) => {
-    const params = new URLSearchParams({ limit: 500 });
+  const fetchBrowse = (flag = browseFlag, q = query, page = browsePage) => {
+    const params = new URLSearchParams({ limit: PAGE_SIZE, offset: page * PAGE_SIZE });
     if (flag && flag !== 'ALL') params.set('flag', flag);
     if (q && q.trim()) params.set('q', q.trim());
     fetch('/api/browse?' + params)
       .then((r) => r.json())
-      .then(setBrowseRows)
+      .then(({ rows, total }) => { setBrowseRows(rows); setBrowseTotal(total); })
       .catch(() => {});
   };
 
@@ -443,17 +446,22 @@ function App() {
     if (view === 'browse')   fetchBrowse(browseFlag, query);
   }, [view]);
 
-  /* re-fetch browse when flag filter changes */
+  /* re-fetch browse when flag filter changes — reset to page 0 */
   useEffect(() => {
-    if (view === 'browse') fetchBrowse(browseFlag, query);
+    if (view === 'browse') { setBrowsePage(0); fetchBrowse(browseFlag, query, 0); }
   }, [browseFlag]);
 
-  /* re-fetch browse on search query change (debounced 400ms) */
+  /* re-fetch browse on search query change (debounced 400ms) — reset to page 0 */
   useEffect(() => {
     if (view !== 'browse') return;
-    const id = setTimeout(() => fetchBrowse(browseFlag, query), 400);
+    const id = setTimeout(() => { setBrowsePage(0); fetchBrowse(browseFlag, query, 0); }, 400);
     return () => clearTimeout(id);
   }, [query]);
+
+  /* re-fetch browse when page changes */
+  useEffect(() => {
+    if (view === 'browse') fetchBrowse(browseFlag, query, browsePage);
+  }, [browsePage]);
 
   const handleStart = () => {
     setScanStarting(true);
@@ -488,7 +496,7 @@ function App() {
   const TITLES = {
     scan:     ['Market Scan',  `${buyRows.length} buy · ${nearMissRows.length} near miss · sorted by PEG`],
     watch:    ['Watchlist',    `${watchRows.length} pinned · user curated`],
-    browse:   ['Browse All',   `${browseRows.length} shown · all scanned tickers · sorted by PEG`],
+    browse:   ['Browse All',   `${browseTotal.toLocaleString()} matching · page ${browsePage + 1} of ${Math.max(1, Math.ceil(browseTotal / PAGE_SIZE))} · sorted by PEG`],
     holdings: ['Holdings',     `${holdings.length} positions`],
     status:   ['Scan Status',  running ? `scanning · ${scanPct}%` : 'idle'],
     log:      ['Scan Log',     `${logLines.length} entries`],
@@ -576,7 +584,8 @@ function App() {
           {view === 'watch'    && <Watchlist   rows={watchRows}   query={query} rowStyle={t.rowStyle} onSelect={setSel} selected={sel?.sym}
               onRemove={(sym) => fetch(`/api/watchlist/${sym}`, { method: 'DELETE' }).then(fetchWatchlist)} />}
           {view === 'browse'   && <Browse      rows={browseRows}  query={query} rowStyle={t.rowStyle} onSelect={setSel} selected={sel?.sym}
-              flagFilter={browseFlag} onFlagFilter={setBrowseFlag} total={stats.scanned || 0} />}
+              flagFilter={browseFlag} onFlagFilter={setBrowseFlag} total={browseTotal}
+              page={browsePage} totalPages={Math.max(1, Math.ceil(browseTotal / PAGE_SIZE))} onPage={setBrowsePage} />}
           {view === 'holdings' && <Holdings    rows={holdings}   query={query} rowStyle={t.rowStyle} onSelect={setSel} selected={sel?.sym}
               onDelete={(id) => fetch(`/api/holdings/${id}`, { method: 'DELETE' }).then(fetchHoldings)} />}
           {view === 'status'   && <ScanStatus status={status} stats={stats} onStart={handleStart} onStop={handleStop} onWipe={handleWipe} scanStarting={scanStarting} />}

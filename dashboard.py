@@ -152,11 +152,13 @@ def api_holdings_delete(holding_id):
 
 @app.route("/api/browse")
 def api_browse():
-    flag  = request.args.get("flag") or None
-    q     = request.args.get("q") or None
-    limit = min(int(request.args.get("limit", 500)), 1000)
-    rows  = db.browse_tickers(flag=flag, q=q, limit=limit)
-    return jsonify([_browse_row(r) for r in rows])
+    flag   = request.args.get("flag") or None
+    q      = request.args.get("q") or None
+    limit  = min(max(int(request.args.get("limit", 100)), 1), 500)
+    offset = max(int(request.args.get("offset", 0)), 0)
+    rows   = db.browse_tickers(flag=flag, q=q, limit=limit, offset=offset)
+    total  = db.browse_ticker_count(flag=flag, q=q)
+    return jsonify({"rows": [_browse_row(r) for r in rows], "total": total})
 
 
 @app.route("/api/log")

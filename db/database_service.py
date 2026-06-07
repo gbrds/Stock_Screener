@@ -354,8 +354,21 @@ class DatabaseService:
         with self._conn() as conn:
             return conn.execute(sql).fetchall()
 
-    def browse_tickers(self, flag: str | None = None, q: str | None = None, limit: int = 500) -> list[sqlite3.Row]:
-        """All scanned tickers with latest financials + flag. Server-side filtered."""
+    def _browse_where(self, flag: str | None, q: str | None):
+        clauses, params = [], []
+        if flag and flag != "ALL":
+            clauses.append("fl.flag = ?")
+            params.append(flag)
+        if q and q.strip():
+            like = f"%{q.strip()}%"
+            clauses.append("(t.ticker LIKE ? OR t.company_name LIKE ? OR t.sector LIKE ?)")
+            params.extend([like, like, like])
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        return where, params
+
+    def browse_tickers(self, flag: str | None = None, q: str | None = None,
+                       limit: int = 100, offset: int = 0) -> list[sqlite3.Row]:
+        """Paginated scanned tickers with latest financials + flag. Server-side filtered."""
         base = """
             SELECT
                 t.id AS ticker_id, t.ticker, t.company_name, t.exchange, t.sector,
@@ -376,20 +389,29 @@ class DatabaseService:
             ORDER BY
                 CASE WHEN f.peg_ratio IS NULL THEN 1 ELSE 0 END,
                 f.peg_ratio ASC
-            LIMIT ?
+            LIMIT ? OFFSET ?
         """
-        clauses, params = [], []
-        if flag and flag != "ALL":
-            clauses.append("fl.flag = ?")
-            params.append(flag)
-        if q and q.strip():
-            like = f"%{q.strip()}%"
-            clauses.append("(t.ticker LIKE ? OR t.company_name LIKE ? OR t.sector LIKE ?)")
-            params.extend([like, like, like])
-        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(limit)
+        where, params = self._browse_where(flag, q)
+        params.extend([limit, offset])
         with self._conn() as conn:
             return conn.execute(base.format(where=where), params).fetchall()
+
+    def browse_ticker_count(self, flag: str | None = None, q: str | None = None) -> int:
+        """Count of all matching tickers (for pagination total)."""
+        sql = """
+            SELECT COUNT(*) FROM tickers t
+            JOIN financials f ON f.ticker_id = t.id
+            JOIN (
+                SELECT ticker_id, MAX(scan_date) AS max_date
+                FROM financials GROUP BY ticker_id
+            ) latest ON f.ticker_id = latest.ticker_id
+                     AND f.scan_date = latest.max_date
+            LEFT JOIN flags fl ON fl.ticker_id = t.id
+            {where}
+        """
+        where, params = self._browse_where(flag, q)
+        with self._conn() as conn:
+            return conn.execute(sql.format(where=where), params).fetchone()[0]
 
     def wipe_scan_data(self):
         """Delete all scan results (financials, flags, scan_state). Keeps tickers, watchlist, holdings."""
