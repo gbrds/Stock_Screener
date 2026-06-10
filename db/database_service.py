@@ -225,6 +225,15 @@ class DatabaseService:
                 (schema.SCAN_COMPLETE, now, scan_id),
             )
 
+    def force_complete_active_scan(self):
+        """Mark any stuck running/paused scan as completed without touching scan data."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE scan_state SET status = ?, completed_at = ? WHERE status IN ('running', 'paused')",
+                (schema.SCAN_COMPLETE, now),
+            )
+
     def get_scan_history(self) -> list[sqlite3.Row]:
         with self._conn() as conn:
             return conn.execute(

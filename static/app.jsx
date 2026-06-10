@@ -18,7 +18,7 @@ const NAV = [
 ];
 
 /* ── Status Card ─────────────────────────────────────────────────────────── */
-function ScanStatus({ status, onStart, onStop, onWipe, stats, scanStarting }) {
+function ScanStatus({ status, onStart, onStop, onWipe, onReset, stats, scanStarting }) {
   const s        = status || {};
   const running  = s.active && s.status === 'running';
   const paused   = s.active && s.status === 'paused';
@@ -106,6 +106,31 @@ function ScanStatus({ status, onStart, onStop, onWipe, stats, scanStarting }) {
       </div>
 
       <WipeScanCard onWipe={onWipe} disabled={running} />
+      <ResetScanCard onReset={onReset} />
+    </div>
+  );
+}
+
+function ResetScanCard({ onReset }) {
+  const [resetting, setResetting] = React.useState(false);
+  const doReset = () => {
+    setResetting(true);
+    fetch('/api/reset-scan', { method: 'POST' })
+      .then(() => { setResetting(false); if (onReset) onReset(); })
+      .catch(() => setResetting(false));
+  };
+  return (
+    <div className="scan-card" style={{ marginTop: 12, padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 14 }}>
+      <div style={{ flex: 1 }}>
+        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text)' }}>Reset Stuck Scan</div>
+        <div style={{ fontSize: 11, color: 'var(--text-faint)', marginTop: 3 }}>
+          Marks the current scan as complete without deleting any data. Use if the scanner process was killed externally.
+        </div>
+      </div>
+      <button className="btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={doReset} disabled={resetting}
+              title="Marks the stuck scan row as complete. Keeps all financials, flags, watchlist and holdings.">
+        {resetting ? 'Resetting…' : 'Reset scan'}
+      </button>
     </div>
   );
 }
@@ -141,7 +166,8 @@ function WipeScanCard({ onWipe, disabled }) {
               {wiping ? 'Wiping…' : 'Confirm wipe'}
             </button>
           </div>
-        : <button className="btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => setConfirm(true)} disabled={disabled}>
+        : <button className="btn" style={{ fontSize: 11, padding: '5px 12px' }} onClick={() => setConfirm(true)} disabled={disabled}
+                  title="Deletes all financials, flags and scan history. Watchlist and holdings are kept. Cannot be undone.">
             Wipe data
           </button>}
     </div>
@@ -488,6 +514,11 @@ function App() {
     fetchLog();
   };
 
+  const handleReset = () => {
+    fetchStatus();
+    setScanStarting(false);
+  };
+
   const running  = (status && status.active && status.status === 'running') || scanStarting;
   const scanPct  = status ? (status.pct || 0) : 0;
 
@@ -588,7 +619,7 @@ function App() {
               page={browsePage} totalPages={Math.max(1, Math.ceil(browseTotal / PAGE_SIZE))} onPage={setBrowsePage} />}
           {view === 'holdings' && <Holdings    rows={holdings}   query={query} rowStyle={t.rowStyle} onSelect={setSel} selected={sel?.sym}
               onDelete={(id) => fetch(`/api/holdings/${id}`, { method: 'DELETE' }).then(fetchHoldings)} />}
-          {view === 'status'   && <ScanStatus status={status} stats={stats} onStart={handleStart} onStop={handleStop} onWipe={handleWipe} scanStarting={scanStarting} />}
+          {view === 'status'   && <ScanStatus status={status} stats={stats} onStart={handleStart} onStop={handleStop} onWipe={handleWipe} onReset={handleReset} scanStarting={scanStarting} />}
           {view === 'log'      && <ScanLog logLines={logLines} />}
         </div>
 

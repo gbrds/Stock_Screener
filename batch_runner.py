@@ -22,6 +22,7 @@ import config
 from db import DatabaseService
 from db import schema
 from scanner import scan_ticker
+from screener import run_screener
 
 log = logging.getLogger(__name__)
 
@@ -126,6 +127,11 @@ def run_scan(db: DatabaseService):
         processed, scan_id,
     )
     _log_counts(counts)
+    log.info("Running screener to assign flags…")
+    try:
+        run_screener(db)
+    except Exception as e:
+        log.error("Screener failed: %s", e)
 
 
 def _log_counts(counts: dict):

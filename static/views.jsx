@@ -116,7 +116,7 @@ function MarketScan({ rows, query, rowStyle, onSelect, selected }) {
             <td className="left"><span className="sym">{r.sym}</span></td>
             <td className="left co">{r.name}</td>
             <td className="left"><span className="sector-tag">{r.sector}</span></td>
-            <td className="num" style={{ color: r.peg != null ? (r.peg <= 0.8 ? 'var(--green)' : 'var(--yellow)') : undefined }}>
+            <td className="num" style={{ color: r.peg != null && r.peg >= 0.6 && r.peg <= 1.0 ? 'var(--green)' : undefined }}>
               {fmtN(r.peg)}
             </td>
             <td className="num">{fmtN(r.pe, 1)}</td>
@@ -183,7 +183,7 @@ function Watchlist({ rows, query, rowStyle, onSelect, selected, onRemove }) {
             <td className="left"><span className="sym">{r.sym}</span></td>
             <td className="left co">{r.name}</td>
             <td className="left"><span className="sector-tag">{r.sector}</span></td>
-            <td className="num" style={{ color: r.peg != null ? (r.peg <= 0.8 ? 'var(--green)' : r.peg <= 1.0 ? 'var(--yellow)' : undefined) : undefined }}>
+            <td className="num" style={{ color: r.peg != null && r.peg >= 0.6 && r.peg <= 1.0 ? 'var(--green)' : undefined }}>
               {fmtN(r.peg)}
             </td>
             <td className="num">{fmtN(r.pe, 1)}</td>
@@ -260,7 +260,7 @@ function Holdings({ rows, query, rowStyle, onSelect, selected, onDelete }) {
             <td className="left"><span className="sector-tag">{r.sector}</span></td>
             <td className="num">{r.shares}</td>
             <td className="num">{r.cost != null ? '$' + fmtN(r.cost) : '—'}</td>
-            <td className="num" style={{ color: r.peg != null ? (r.peg <= 0.8 ? 'var(--green)' : 'var(--yellow)') : undefined }}>
+            <td className="num" style={{ color: r.peg != null && r.peg >= 0.6 && r.peg <= 1.0 ? 'var(--green)' : undefined }}>
               {fmtN(r.peg)}
             </td>
             <td className="num">{fmtN(r.pe, 1)}</td>
@@ -335,7 +335,7 @@ function Browse({ rows, query, rowStyle, onSelect, selected, flagFilter, onFlagF
               <td className="left"><span className="sym">{r.sym}</span></td>
               <td className="left co">{r.name}</td>
               <td className="left"><span className="sector-tag">{r.sector}</span></td>
-              <td className="num" style={{ color: r.peg != null ? (r.peg <= 0.8 ? 'var(--green)' : r.peg <= 1.0 ? 'var(--yellow)' : undefined) : undefined }}>
+              <td className="num" style={{ color: r.peg != null && r.peg >= 0.6 && r.peg <= 1.0 ? 'var(--green)' : undefined }}>
                 {fmtN(r.peg)}
               </td>
               <td className="num">{fmtN(r.pe, 1)}</td>

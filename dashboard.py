@@ -118,6 +118,12 @@ def api_start():
     return jsonify({"ok": True})
 
 
+@app.route("/api/reset-scan", methods=["POST"])
+def api_reset_scan():
+    db.force_complete_active_scan()
+    return jsonify({"ok": True})
+
+
 @app.route("/api/wipe", methods=["POST"])
 def api_wipe():
     active = db.get_active_scan()
