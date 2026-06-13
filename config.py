@@ -22,3 +22,12 @@ MIN_FISCAL_YEARS = 2          # skip tickers with fewer years of EPS history
 # --- Schedule ---
 FULL_SCAN_DAY = 1        # day of month for monthly full scan
 HOLDINGS_SCAN_DAY = "monday"  # weekday for weekly holdings scan
+
+# --- Autonomy ---
+# Resume a paused/ghost scan automatically when dashboard.py starts.
+AUTO_RESUME_ON_BOOT = True
+# Auto-start a full scan on boot if the last one is older than the cadence.
+# Kept OFF until the server is proven stable 24/7 — flip to True to enable
+# fully unattended scheduling.
+AUTO_SCAN_IF_OVERDUE = False
+FULL_SCAN_INTERVAL_DAYS = 30

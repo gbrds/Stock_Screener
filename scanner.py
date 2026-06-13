@@ -7,6 +7,7 @@ import yfinance as yf
 import config
 from db import DatabaseService
 from db import schema
+from screener import evaluate
 
 log = logging.getLogger(__name__)
 
@@ -116,8 +117,8 @@ def pull_ticker_data(symbol: str) -> tuple | None:
             'eps_growth_yoy':     eps_yoy,
             'eps_growth_cagr':    eps_cagr,
             'eps_growth_avg':     eps_avg,
-            'peg_ratio':          _calc_peg(pe, eps_yoy),
-            'peg_ratio_forward':  _calc_peg(forward_pe, eps_yoy),
+            'peg_ratio':          _calc_peg(pe, eps_cagr),
+            'peg_ratio_forward':  _calc_peg(forward_pe, eps_cagr),
             'revenue_ttm':        _safe_float(info.get('totalRevenue')),
             'revenue_growth_yoy': _safe_float(info.get('revenueGrowth')),
             'debt_equity':        _safe_div(_safe_float(info.get('debtToEquity')), 100),
@@ -142,9 +143,13 @@ def scan_ticker(symbol: str, ticker_id: int, db: DatabaseService) -> str:
     """
     Scan one ticker: pull data, store financials, update ticker metadata.
     Returns 'OK', 'SKIP', or 'ERROR'.
-      OK   — financials stored successfully
+      OK   — financials stored and ticker flagged
       SKIP — no usable data (sets FLAG_ERROR in DB) or already scanned today
       ERROR — unexpected exception in DB operations
+
+    Flagging happens here, per ticker, the moment its financials land — so flags
+    stay correct even if the scan is paused, stopped, or crashes partway. The
+    standalone screener.py remains as a "re-flag everything" pass.
     """
     try:
         result = pull_ticker_data(symbol)
@@ -159,6 +164,9 @@ def scan_ticker(symbol: str, ticker_id: int, db: DatabaseService) -> str:
         row_id = db.insert_financials(ticker_id, data)
         if not row_id:
             return 'SKIP'  # UNIQUE(ticker_id, scan_date) conflict — already scanned today
+
+        flag, notes = evaluate(data)
+        db.upsert_flag(ticker_id, flag, notes=notes)
 
         return 'OK'
 

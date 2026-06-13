@@ -111,7 +111,10 @@ class DatabaseService:
         """
         with self._conn() as conn:
             cur = conn.execute(sql, data)
-            return cur.lastrowid
+            # rowcount is the reliable "did it insert?" signal — lastrowid after an
+            # ignored insert is not guaranteed to be 0. Return 0 when the row was a
+            # UNIQUE(ticker_id, scan_date) conflict (already scanned today).
+            return cur.lastrowid if cur.rowcount > 0 else 0
 
     def get_latest_financials(self, ticker_id: int) -> sqlite3.Row | None:
         with self._conn() as conn:
@@ -224,6 +227,23 @@ class DatabaseService:
                 "UPDATE scan_state SET status = ?, completed_at = ? WHERE scan_id = ?",
                 (schema.SCAN_COMPLETE, now, scan_id),
             )
+
+    def mark_running_as_paused(self) -> int:
+        """
+        Flip any scan stuck in 'running' to 'paused' so it can be resumed.
+
+        A 'running' row with no live process is a ghost — left behind when the
+        batch_runner window is killed. There is never a legitimately-running scan
+        at dashboard boot or when the user presses Start, so treating 'running' as
+        a resumable 'paused' is safe and loses no progress. Returns rows changed.
+        """
+        now = datetime.now(timezone.utc).isoformat()
+        with self._conn() as conn:
+            cur = conn.execute(
+                "UPDATE scan_state SET status = ?, paused_at = ?, stop_requested = 0 WHERE status = 'running'",
+                (schema.SCAN_PAUSED, now),
+            )
+            return cur.rowcount
 
     def force_complete_active_scan(self):
         """Mark any stuck running/paused scan as completed without touching scan data."""

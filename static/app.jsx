@@ -375,6 +375,7 @@ function App() {
   const [logLines,       setLogLines]       = useState([]);
   const [stats,          setStats]          = useState({});
   const [scanStarting,   setScanStarting]   = useState(false);
+  const [holdingsScanning, setHoldingsScanning] = useState(false);
   const [showAddModal,   setShowAddModal]   = useState(false);
   const [showWatchModal, setShowWatchModal] = useState(false);
   const [browseRows,     setBrowseRows]     = useState([]);
@@ -508,6 +509,22 @@ function App() {
       .catch(() => {});
   };
 
+  const handleScanHoldings = () => {
+    if (holdingsScanning) return;
+    setHoldingsScanning(true);
+    fetch('/api/scan-holdings', { method: 'POST' })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.error) { setHoldingsScanning(false); alert(d.error); return; }
+        // No scan_state row for holdings — poll the holdings list while the
+        // background refresh runs, then re-enable after the estimated duration.
+        const est = Math.max(8000, (holdings.length || 1) * 18000 + 8000);
+        const iv  = setInterval(fetchHoldings, 5000);
+        setTimeout(() => { clearInterval(iv); fetchHoldings(); setHoldingsScanning(false); }, est);
+      })
+      .catch(() => setHoldingsScanning(false));
+  };
+
   const handleWipe = () => {
     fetchScan();
     fetchStatus();
@@ -594,6 +611,12 @@ function App() {
           {view === 'watch' && (
             <button className="btn" style={{ padding: '7px 14px', fontSize: 12 }} onClick={() => setShowWatchModal(true)}>
               + Add to Watchlist
+            </button>
+          )}
+          {view === 'holdings' && (
+            <button className="btn" style={{ padding: '7px 14px', fontSize: 12 }} onClick={handleScanHoldings} disabled={holdingsScanning}
+                    title="Re-pull financials and flags for your holdings only.">
+              {holdingsScanning ? '↻ Refreshing…' : '↻ Refresh data'}
             </button>
           )}
           {view === 'holdings' && (

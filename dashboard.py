@@ -1,6 +1,8 @@
+import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 
 from flask import Flask, jsonify, render_template, request
 
@@ -105,16 +107,30 @@ def api_stop():
     return jsonify({"ok": True, "scan_id": active["scan_id"]})
 
 
-@app.route("/api/start", methods=["POST"])
-def api_start():
-    active = db.get_active_scan()
-    if active and active["status"] == "running":
-        return jsonify({"error": "Scan already running"}), 400
+def _spawn_batch_runner(*extra_args):
     subprocess.Popen(
-        [sys.executable, str(config.BASE_DIR / "batch_runner.py")],
+        [sys.executable, str(config.BASE_DIR / "batch_runner.py"), *extra_args],
         creationflags=subprocess.CREATE_NEW_CONSOLE,
         cwd=str(config.BASE_DIR),
     )
+
+
+@app.route("/api/start", methods=["POST"])
+def api_start():
+    # A leftover 'running' row is a ghost (killed cmd window) — convert it to
+    # 'paused' so batch_runner resumes from where it stopped instead of being
+    # silently rejected. No data is lost.
+    db.mark_running_as_paused()
+    _spawn_batch_runner()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/scan-holdings", methods=["POST"])
+def api_scan_holdings():
+    active = db.get_active_scan()
+    if active and active["status"] == "running":
+        return jsonify({"error": "A full scan is running — try again after it finishes"}), 400
+    _spawn_batch_runner("--holdings")
     return jsonify({"ok": True})
 
 
@@ -277,7 +293,48 @@ def _parse_log(n: int = 300) -> list[dict]:
     return result
 
 
+def _boot_recovery():
+    """
+    Self-heal on startup so the server 'just works' after a reboot or crash:
+      - convert any ghost 'running' scan to 'paused'
+      - resume a paused scan (AUTO_RESUME_ON_BOOT)
+      - optionally kick off a full scan if the last one is overdue
+        (AUTO_SCAN_IF_OVERDUE — off by default until the server is proven 24/7)
+
+    Guarded against Flask's reloader double-spawn via WERKZEUG_RUN_MAIN, though
+    the app runs with reloader disabled anyway.
+    """
+    if os.environ.get("WERKZEUG_RUN_MAIN") == "false":
+        return
+
+    ghosts = db.mark_running_as_paused()
+    if ghosts:
+        print(f"Boot recovery: marked {ghosts} ghost scan(s) as paused.")
+
+    active = db.get_active_scan()
+
+    if config.AUTO_RESUME_ON_BOOT and active and active["status"] == "paused":
+        print(f"Boot recovery: resuming paused scan {active['scan_id']}.")
+        _spawn_batch_runner()
+        return
+
+    if config.AUTO_SCAN_IF_OVERDUE and not active:
+        history = db.get_scan_history()
+        last = history[0] if history else None
+        overdue = True
+        if last and last["completed_at"]:
+            try:
+                completed = datetime.fromisoformat(last["completed_at"])
+                overdue = (datetime.now(timezone.utc) - completed).days >= config.FULL_SCAN_INTERVAL_DAYS
+            except ValueError:
+                overdue = True
+        if overdue:
+            print("Boot recovery: last full scan is overdue — starting a new one.")
+            _spawn_batch_runner()
+
+
 if __name__ == "__main__":
     db.initialize()
+    _boot_recovery()
     print("Dashboard running at http://localhost:5000")
     app.run(host="0.0.0.0", port=5000, debug=False)

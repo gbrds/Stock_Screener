@@ -9,6 +9,7 @@ Usage:
     python batch_runner.py            # start or resume full scan
     python batch_runner.py --stop     # request safe stop on running scan
     python batch_runner.py --status   # show current scan state
+    python batch_runner.py --holdings # refresh financials/flags for holdings only
 """
 
 import argparse
@@ -134,6 +135,39 @@ def run_scan(db: DatabaseService):
         log.error("Screener failed: %s", e)
 
 
+def run_holdings_scan(db: DatabaseService):
+    """
+    Refresh financials + flags for personal holdings only — the weekly cadence
+    from the spec. Short and sequential; no scan_state tracking needed. Flagging
+    happens per ticker inside scan_ticker.
+    """
+    holdings = db.get_all_holdings()
+    if not holdings:
+        log.info("Holdings scan — no holdings to refresh.")
+        return
+
+    log.info("Holdings scan — refreshing %d positions", len(holdings))
+    counts = {"OK": 0, "SKIP": 0, "ERROR": 0}
+
+    for idx, h in enumerate(holdings, 1):
+        ticker_row = db.get_ticker_by_symbol(h["ticker"])
+        if not ticker_row:
+            log.warning("[%d/%d]  %-10s  not in ticker universe — skipped",
+                        idx, len(holdings), h["ticker"])
+            counts["SKIP"] += 1
+            continue
+
+        status = scan_ticker(h["ticker"], ticker_row["id"], db)
+        counts[status] += 1
+        log.info("[%d/%d]  %-10s  %s", idx, len(holdings), h["ticker"], status)
+
+        if idx < len(holdings):
+            time.sleep(random.uniform(config.BATCH_SLEEP_MIN, config.BATCH_SLEEP_MAX))
+
+    log.info("Holdings scan complete.")
+    _log_counts(counts)
+
+
 def _log_counts(counts: dict):
     log.info(
         "Results: OK=%d  SKIP=%d  ERROR=%d",
@@ -181,8 +215,9 @@ def show_status(db: DatabaseService):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Stock screener batch runner")
     group  = parser.add_mutually_exclusive_group()
-    group.add_argument("--stop",   action="store_true", help="Request safe stop")
-    group.add_argument("--status", action="store_true", help="Show scan status")
+    group.add_argument("--stop",     action="store_true", help="Request safe stop")
+    group.add_argument("--status",   action="store_true", help="Show scan status")
+    group.add_argument("--holdings", action="store_true", help="Refresh holdings only")
     args = parser.parse_args()
 
     _setup_logging()
@@ -194,5 +229,7 @@ if __name__ == "__main__":
         request_stop(db)
     elif args.status:
         show_status(db)
+    elif args.holdings:
+        run_holdings_scan(db)
     else:
         run_scan(db)

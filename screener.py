@@ -28,6 +28,11 @@ def evaluate(row) -> tuple[str, str]:
     """
     Apply flagging criteria to a joined ticker+financials row.
     Returns (flag, notes_string).
+
+    PEG and the EPS-growth check are both driven by multi-year CAGR (the smooth
+    growth trend). Single-year YoY is still computed and is surfaced as a caveat
+    in the notes when it diverges in sign from the CAGR — a "decelerating /
+    recovering" yellow flag, not a disqualifier.
     """
     peg = row["peg_ratio"]
     peg_in_range = peg is not None and config.PEG_MIN <= peg <= config.PEG_MAX
@@ -38,9 +43,9 @@ def evaluate(row) -> tuple[str, str]:
     if rev is None or rev <= config.REVENUE_GROWTH_MIN:
         failures.append(f"rev_growth={f'{rev:.0%}' if rev is not None else 'N/A'}")
 
-    eps = row["eps_growth_yoy"]
-    if eps is None or eps <= 0:
-        failures.append(f"eps_growth={f'{eps:.0%}' if eps is not None else 'N/A'}")
+    eps_cagr = row["eps_growth_cagr"]
+    if eps_cagr is None or eps_cagr <= 0:
+        failures.append(f"eps_cagr={f'{eps_cagr:.0%}' if eps_cagr is not None else 'N/A'}")
 
     mcap = row["market_cap"]
     if mcap is None or mcap < config.MARKET_CAP_MIN:
@@ -54,14 +59,21 @@ def evaluate(row) -> tuple[str, str]:
     if de is not None and de >= config.DEBT_EQUITY_MAX:
         failures.append(f"D/E={de:.2f}")
 
+    # Yellow flag: latest year's growth disagrees in sign with the multi-year trend.
+    eps_yoy = row["eps_growth_yoy"]
+    caveat = ""
+    if eps_yoy is not None and eps_cagr is not None and (eps_yoy < 0) != (eps_cagr < 0):
+        direction = "decelerating" if eps_yoy < 0 else "recovering"
+        caveat = f"  [⚠ {direction}: YoY={eps_yoy:+.0%} vs CAGR={eps_cagr:+.0%}]"
+
     if not peg_in_range:
         peg_str = f"{peg:.2f}" if peg is not None else "N/A"
         return schema.FLAG_PASS, f"PEG={peg_str} (range {config.PEG_MIN}–{config.PEG_MAX})"
 
     if not failures:
-        return schema.FLAG_BUY_CANDIDATE, "Passed all criteria"
+        return schema.FLAG_BUY_CANDIDATE, "Passed all criteria" + caveat
 
-    return schema.FLAG_WATCHLIST, f"PEG={peg:.2f}; failed: {', '.join(failures)}"
+    return schema.FLAG_WATCHLIST, f"PEG={peg:.2f}; failed: {', '.join(failures)}" + caveat
 
 
 def run_screener(db: DatabaseService) -> dict:
