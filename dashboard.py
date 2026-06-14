@@ -1,10 +1,12 @@
+import csv
+import io
 import os
 import re
 import subprocess
 import sys
 from datetime import datetime, timezone
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request
 
 import config
 from db import DatabaseService
@@ -33,6 +35,54 @@ def api_scan():
     history = db.get_scan_history()
     stats["last_scan"] = dict(history[0]) if history else None
     return jsonify({"buy": buy, "watch": watch, "stats": stats})
+
+
+# Ordered (header, sqlite-column) pairs for the Market Scan CSV export.
+# Pulls every field the scan query already fetches — not just what the UI shows.
+_SCAN_EXPORT_COLUMNS = [
+    ("symbol",            "ticker"),
+    ("company",           "company_name"),
+    ("sector",            "sector"),
+    ("exchange",          "exchange"),
+    ("flag",              "flag"),
+    ("scan_date",         "scan_date"),
+    ("peg",               "peg_ratio"),
+    ("peg_forward",       "peg_ratio_forward"),
+    ("pe",                "pe_ratio"),
+    ("eps_ttm",           "eps_ttm"),
+    ("eps_growth_yoy",    "eps_growth_yoy"),
+    ("eps_growth_cagr",   "eps_growth_cagr"),
+    ("eps_growth_avg",    "eps_growth_avg"),
+    ("revenue_ttm",       "revenue_ttm"),
+    ("revenue_growth_yoy","revenue_growth_yoy"),
+    ("market_cap",        "market_cap"),
+    ("avg_volume",        "avg_volume"),
+    ("debt_equity",       "debt_equity"),
+    ("free_cash_flow",    "free_cash_flow"),
+    ("gross_margins",     "gross_margins"),
+    ("operating_margins", "operating_margins"),
+    ("return_on_equity",  "return_on_equity"),
+    ("flag_date",         "flag_date"),
+    ("notes",             "notes"),
+]
+
+
+@app.route("/api/scan/export.csv")
+def api_scan_export():
+    rows = (db.get_flagged_tickers(FLAG_BUY_CANDIDATE)
+            + db.get_flagged_tickers(FLAG_WATCHLIST))
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([header for header, _ in _SCAN_EXPORT_COLUMNS])
+    for r in rows:
+        writer.writerow([r[col] for _, col in _SCAN_EXPORT_COLUMNS])
+
+    filename = f"market-scan-{datetime.now().strftime('%Y-%m-%d')}.csv"
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.route("/api/watchlist")

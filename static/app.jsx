@@ -608,6 +608,13 @@ function App() {
               />
             </div>
           )}
+          {view === 'scan' && (
+            <a className="btn" style={{ padding: '7px 14px', fontSize: 12, textDecoration: 'none' }}
+               href="/api/scan/export.csv" download
+               title="Download all candidates with full financials as CSV.">
+              ⬇ Export CSV
+            </a>
+          )}
           {view === 'watch' && (
             <button className="btn" style={{ padding: '7px 14px', fontSize: 12 }} onClick={() => setShowWatchModal(true)}>
               + Add to Watchlist
