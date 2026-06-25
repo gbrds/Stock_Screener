@@ -7,7 +7,7 @@ import yfinance as yf
 import config
 from db import DatabaseService
 from db import schema
-from screener import evaluate
+from screener import compute_trap, evaluate
 
 log = logging.getLogger(__name__)
 
@@ -110,6 +110,14 @@ def pull_ticker_data(symbol: str) -> tuple | None:
         pe         = _safe_float(info.get('trailingPE'))
         forward_pe = _safe_float(info.get('forwardPE'))
 
+        # ── Stage-1 earnings-quality / trend confirmers (all cheap info reads) ──
+        net_income = _safe_float(info.get('netIncomeToCommon'))
+        total_debt = _safe_float(info.get('totalDebt'))
+        total_cash = _safe_float(info.get('totalCash'))
+        net_debt   = (total_debt - total_cash) if (total_debt is not None and total_cash is not None) else None
+        price      = _safe_float(info.get('currentPrice'))
+        high_52w   = _safe_float(info.get('fiftyTwoWeekHigh'))
+
         data = {
             'scan_date':          date.today().isoformat(),
             'pe_ratio':           pe,
@@ -128,7 +136,17 @@ def pull_ticker_data(symbol: str) -> tuple | None:
             'gross_margins':      _safe_float(info.get('grossMargins')),
             'operating_margins':  _safe_float(info.get('operatingMargins')),
             'return_on_equity':   _safe_float(info.get('returnOnEquity')),
+            'fcf_conversion':     _safe_div(fcf, net_income),                       # <0.7 → paper profits
+            'net_debt_ebitda':    _safe_div(net_debt, _safe_float(info.get('ebitda'))),  # >3 → fragile
+            'return_on_assets':   _safe_float(info.get('returnOnAssets')),          # ROE−ROA gap → leverage
+            'pct_from_52w_high':  (price / high_52w - 1) if (price is not None and high_52w) else None,
         }
+
+        # Trap veto, computed from fields just assembled — stored as columns so the
+        # BUY_CANDIDATE vs TRAP_DEMOTED cohorts stay comparable in a later backtest.
+        trapped, trap_reason = compute_trap(data)
+        data['trap_flag']   = 1 if trapped else 0
+        data['trap_reason'] = trap_reason
 
         return data, info.get('sector'), info.get('industry')
 

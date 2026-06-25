@@ -24,6 +24,38 @@ from db import schema
 log = logging.getLogger(__name__)
 
 
+def compute_trap(row) -> tuple[bool, str | None]:
+    """
+    Value-trap veto. Inspects the *recent* earnings trend that the multi-year CAGR
+    (which drives PEG) smooths over, so names whose earnings are actively rolling
+    over don't slip through as BUY candidates. Reads only fields already on `row`.
+
+    Fires if ANY of:
+      (a) eps_growth_yoy < 0                  — latest year's earnings already falling
+      (b) peg_ratio_forward <= 0              — forward earnings expected to turn negative
+      (c) peg_ratio_forward > peg_ratio * 1.5 — forward materially worse than trailing
+
+    Missing forward data is treated as *unknown*, not a trap: (b) and (c) fire only
+    on a present, real value — yfinance forward fields are frequently None and we
+    won't demote a name for a data gap. Returns (trapped, reason) where reason is a
+    comma-joined list of the codes that fired, or None.
+    """
+    reasons = []
+
+    yoy = row["eps_growth_yoy"]
+    if yoy is not None and yoy < 0:
+        reasons.append("eps_yoy<0")
+
+    fwd = row["peg_ratio_forward"]
+    peg = row["peg_ratio"]
+    if fwd is not None and fwd <= 0:
+        reasons.append("fwd_peg<=0")
+    elif fwd is not None and peg is not None and fwd > peg * 1.5:
+        reasons.append("fwd_decel")
+
+    return (bool(reasons), ", ".join(reasons) if reasons else None)
+
+
 def evaluate(row) -> tuple[str, str]:
     """
     Apply flagging criteria to a joined ticker+financials row.
@@ -33,6 +65,11 @@ def evaluate(row) -> tuple[str, str]:
     growth trend). Single-year YoY is still computed and is surfaced as a caveat
     in the notes when it diverges in sign from the CAGR — a "decelerating /
     recovering" yellow flag, not a disqualifier.
+
+    A name that clears every v1 criterion is then run through the trap veto
+    (compute_trap). Clean → BUY_CANDIDATE; trapped → TRAP_DEMOTED. Demoted names
+    are kept (not dropped) so the two cohorts can be compared in a forward-return
+    backtest.
     """
     peg = row["peg_ratio"]
     peg_in_range = peg is not None and config.PEG_MIN <= peg <= config.PEG_MAX
@@ -71,6 +108,9 @@ def evaluate(row) -> tuple[str, str]:
         return schema.FLAG_PASS, f"PEG={peg_str} (range {config.PEG_MIN}–{config.PEG_MAX})"
 
     if not failures:
+        trapped, trap_reason = compute_trap(row)
+        if trapped:
+            return schema.FLAG_TRAP_DEMOTED, f"Trap veto ({trap_reason}); else would be BUY" + caveat
         return schema.FLAG_BUY_CANDIDATE, "Passed all criteria" + caveat
 
     return schema.FLAG_WATCHLIST, f"PEG={peg:.2f}; failed: {', '.join(failures)}" + caveat
@@ -82,6 +122,7 @@ def run_screener(db: DatabaseService) -> dict:
 
     counts = {
         schema.FLAG_BUY_CANDIDATE: 0,
+        schema.FLAG_TRAP_DEMOTED:  0,
         schema.FLAG_WATCHLIST:     0,
         schema.FLAG_PASS:          0,
     }
@@ -103,8 +144,9 @@ def run_screener(db: DatabaseService) -> dict:
             )
 
     log.info(
-        "Done — BUY_CANDIDATE=%d  WATCHLIST=%d  PASS=%d",
+        "Done — BUY_CANDIDATE=%d  TRAP_DEMOTED=%d  WATCHLIST=%d  PASS=%d",
         counts[schema.FLAG_BUY_CANDIDATE],
+        counts[schema.FLAG_TRAP_DEMOTED],
         counts[schema.FLAG_WATCHLIST],
         counts[schema.FLAG_PASS],
     )

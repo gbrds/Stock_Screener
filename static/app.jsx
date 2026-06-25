@@ -175,52 +175,128 @@ function WipeScanCard({ onWipe, disabled }) {
 }
 
 /* ── Detail Drawer ───────────────────────────────────────────────────────── */
+const PCT = 'pct';  // marks a field as a signed percentage (gets up/down colour)
+
+function DrawerSection({ label, rows }) {
+  const visible = (rows || []).filter(Boolean);
+  if (!visible.length) return null;
+  return (
+    <div>
+      <div style={{
+        color: 'var(--text-faint)', fontFamily: 'var(--mono)', fontSize: 10,
+        letterSpacing: '.6px', margin: '14px 0 4px', textTransform: 'uppercase',
+      }}>{label}</div>
+      {visible.map(([k, v, kind]) => (
+        <div className="kv" key={k}>
+          <span className="k">{k}</span>
+          <span className="v" style={{
+            color: kind === PCT
+              ? (String(v).startsWith('+') ? 'var(--up)' : String(v).startsWith('-') ? 'var(--down)' : undefined)
+              : undefined,
+          }}>{v}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Drawer({ row, onClose, onAddWatch, watchedSyms }) {
+  const [detail,  setDetail]  = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  /* fetch the full DB row whenever a different symbol is opened */
+  useEffect(() => {
+    if (!row) { setDetail(null); return; }
+    setDetail(null);
+    setLoading(true);
+    fetch('/api/ticker/' + encodeURIComponent(row.sym))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { setDetail(d && !d.error ? d : null); setLoading(false); })
+      .catch(() => { setDetail(null); setLoading(false); });
+  }, [row ? row.sym : null]);
+
   if (!row) return null;
-  const fields = [
-    ['Sector',    row.sector],
-    ['Exchange',  row.exchange],
-    ['PEG ratio', fmtN(row.peg)],
-    ['P/E ratio', fmtN(row.pe, 1)],
-    ['EPS TTM',   row.eps_ttm != null ? '$' + fmtN(row.eps_ttm) : '—'],
-    ['EPS YoY',   fmtPct(row.eps_yoy)],
-    ['EPS CAGR',  fmtPct(row.eps_cagr)],
-    ['Rev YoY',   fmtPct(row.rev_yoy)],
-    ['Market Cap',fmtMcap(row.mcap)],
-    ['Avg Volume',fmtVol(row.volume)],
-    ['D/E ratio', fmtN(row.de)],
+  const d       = detail || {};
+  const signal  = (detail && detail.signal) || row.signal || row.status;
+  const trapped = d.trap_flag === 1 || d.trap_flag === true;
+
+  /* holdings context lives on the clicked row, not in financials */
+  const position = [
     row.shares != null && ['Shares held', String(row.shares)],
     row.cost   != null && ['Avg cost',    '$' + fmtN(row.cost)],
-    row.scan_date     && ['Scanned',      fmtDate(row.scan_date)],
   ].filter(Boolean);
 
-  const signal = row.signal || row.status;
+  const GROUPS = detail ? [
+    ['Valuation', [
+      ['PEG',          fmtN(d.peg)],
+      ['PEG forward',  fmtN(d.peg_fwd)],
+      ['P/E',          fmtN(d.pe, 1)],
+    ]],
+    ['Growth', [
+      ['EPS TTM',      d.eps_ttm != null ? '$' + fmtN(d.eps_ttm) : '—'],
+      ['EPS YoY',      fmtPct(d.eps_yoy),  PCT],
+      ['EPS CAGR',     fmtPct(d.eps_cagr), PCT],
+      ['EPS avg YoY',  fmtPct(d.eps_avg),  PCT],
+      ['Revenue YoY',  fmtPct(d.rev_yoy),  PCT],
+      ['Revenue TTM',  fmtMcap(d.rev_ttm)],
+    ]],
+    ['Quality', [
+      ['FCF conversion',   fmtN(d.fcf_conv)],
+      ['Return on equity', fmtPct(d.roe),     PCT],
+      ['Return on assets', fmtPct(d.roa),     PCT],
+      ['Gross margin',     fmtPct(d.gross_m), PCT],
+      ['Operating margin', fmtPct(d.op_m),    PCT],
+      ['Free cash flow',   fmtMcap(d.fcf)],
+    ]],
+    ['Risk', [
+      ['Net debt / EBITDA', fmtN(d.nd_ebitda)],
+      ['Debt / equity',     fmtN(d.de)],
+      ['% from 52w high',   fmtPct(d.from_high), PCT],
+    ]],
+    ['Meta', [
+      ['Sector',     d.sector],
+      ['Industry',   d.industry],
+      ['Exchange',   d.exchange],
+      ['Market cap', fmtMcap(d.mcap)],
+      ['Avg volume', fmtVol(d.volume)],
+      ['Scanned',    fmtDate(d.scan_date)],
+    ]],
+  ] : [];
+
+  const notes = (detail && detail.notes) || row.notes;
 
   return (
-    <div className={'drawer' + (row ? ' open' : '')}>
+    <div className="drawer open">
       <div className="drawer-head">
         <div>
           <div className="sym" style={{ fontSize: 18 }}>{row.sym}</div>
-          <div className="co" style={{ marginTop: 3 }}>{row.name}</div>
+          <div className="co" style={{ marginTop: 3 }}>{(detail && detail.name) || row.name}</div>
         </div>
         {signal && <span className={'badge ' + signal}>{signal}</span>}
         <span className="drawer-x" onClick={onClose}>×</span>
       </div>
       <div className="drawer-body">
-        {fields.map(([k, v]) => (
-          <div className="kv" key={k}>
-            <span className="k">{k}</span>
-            <span className="v" style={{
-              color: k === 'EPS YoY' || k === 'EPS CAGR' || k === 'Rev YoY'
-                ? (String(v).startsWith('+') ? 'var(--up)' : String(v).startsWith('-') ? 'var(--down)' : undefined)
-                : undefined
-            }}>{v}</span>
+        {trapped && (
+          <div style={{
+            marginBottom: 6, padding: '8px 10px', borderRadius: 6,
+            background: 'var(--red-soft)', border: '1px solid var(--red)',
+          }}>
+            <div style={{ color: 'var(--red)', fontFamily: 'var(--mono)', fontSize: 10, letterSpacing: '.5px' }}>⚠ TRAP VETO</div>
+            <div style={{ color: 'var(--text)', fontSize: 12.5, marginTop: 3 }}>{d.trap_reason || 'flagged'}</div>
           </div>
-        ))}
-        {row.notes && (
+        )}
+
+        {position.length > 0 && <DrawerSection label="Position" rows={position} />}
+        {GROUPS.map(([label, rows]) => <DrawerSection key={label} label={label} rows={rows} />)}
+
+        {loading && !detail && (
+          <div style={{ color: 'var(--text-faint)', fontSize: 12, marginTop: 12 }}>Loading…</div>
+        )}
+
+        {notes && (
           <div style={{ marginTop: 14, fontSize: 12, color: 'var(--text-dim)', lineHeight: 1.5 }}>
             <span style={{ color: 'var(--text-faint)', fontFamily: 'var(--mono)', fontSize: 10.5, letterSpacing: '.5px' }}>NOTES</span>
-            <br />{row.notes}
+            <br />{notes}
           </div>
         )}
         {onAddWatch && (

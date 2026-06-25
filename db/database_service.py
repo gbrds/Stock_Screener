@@ -139,7 +139,9 @@ class DatabaseService:
                 f.revenue_ttm, f.revenue_growth_yoy,
                 f.debt_equity, f.free_cash_flow,
                 f.market_cap, f.avg_volume,
-                f.gross_margins, f.operating_margins, f.return_on_equity
+                f.gross_margins, f.operating_margins, f.return_on_equity,
+                f.fcf_conversion, f.net_debt_ebitda, f.return_on_assets, f.pct_from_52w_high,
+                f.trap_flag, f.trap_reason
             FROM tickers t
             JOIN financials f ON f.ticker_id = t.id
             JOIN (
@@ -333,6 +335,37 @@ class DatabaseService:
         with self._conn() as conn:
             return conn.execute("SELECT * FROM tickers WHERE id = ?", (ticker_id,)).fetchone()
 
+    def get_ticker_detail(self, symbol: str) -> sqlite3.Row | None:
+        """
+        Full latest-financials row for one symbol — every stored column, joined with
+        its flag. Backs the detail drawer so it shows everything the DB has regardless
+        of which list view the ticker was clicked from. LEFT JOINs so an unscanned
+        ticker still returns its metadata (financial columns come back NULL).
+        """
+        sql = """
+            SELECT
+                t.id AS ticker_id, t.ticker, t.company_name, t.exchange, t.sector, t.industry,
+                f.scan_date, f.pe_ratio, f.eps_ttm,
+                f.eps_growth_yoy, f.eps_growth_cagr, f.eps_growth_avg,
+                f.peg_ratio, f.peg_ratio_forward,
+                f.revenue_ttm, f.revenue_growth_yoy,
+                f.debt_equity, f.free_cash_flow, f.market_cap, f.avg_volume,
+                f.gross_margins, f.operating_margins, f.return_on_equity,
+                f.fcf_conversion, f.net_debt_ebitda, f.return_on_assets, f.pct_from_52w_high,
+                f.trap_flag, f.trap_reason,
+                fl.flag, fl.notes, fl.flag_date
+            FROM tickers t
+            LEFT JOIN (
+                SELECT ticker_id, MAX(scan_date) AS max_date
+                FROM financials GROUP BY ticker_id
+            ) latest ON latest.ticker_id = t.id
+            LEFT JOIN financials f ON f.ticker_id = t.id AND f.scan_date = latest.max_date
+            LEFT JOIN flags fl ON fl.ticker_id = t.id
+            WHERE t.ticker = ?
+        """
+        with self._conn() as conn:
+            return conn.execute(sql, (symbol.upper(),)).fetchone()
+
     def get_flagged_tickers(self, flag: str) -> list[sqlite3.Row]:
         """Tickers with a given flag joined with their latest financials, sorted by PEG."""
         sql = """
@@ -344,6 +377,8 @@ class DatabaseService:
                 f.revenue_ttm, f.revenue_growth_yoy,
                 f.debt_equity, f.free_cash_flow, f.market_cap, f.avg_volume,
                 f.gross_margins, f.operating_margins, f.return_on_equity,
+                f.fcf_conversion, f.net_debt_ebitda, f.return_on_assets, f.pct_from_52w_high,
+                f.trap_flag, f.trap_reason,
                 fl.flag, fl.notes, fl.flag_date
             FROM tickers t
             JOIN flags fl ON fl.ticker_id = t.id AND fl.flag = ?
@@ -452,8 +487,9 @@ class DatabaseService:
     def get_scan_stats(self) -> dict:
         with self._conn() as conn:
             buy     = conn.execute("SELECT COUNT(*) FROM flags WHERE flag = 'BUY_CANDIDATE'").fetchone()[0]
+            trap    = conn.execute("SELECT COUNT(*) FROM flags WHERE flag = 'TRAP_DEMOTED'").fetchone()[0]
             watch   = conn.execute("SELECT COUNT(*) FROM flags WHERE flag = 'WATCHLIST'").fetchone()[0]
             error   = conn.execute("SELECT COUNT(*) FROM flags WHERE flag = 'ERROR'").fetchone()[0]
             scanned = conn.execute("SELECT COUNT(DISTINCT ticker_id) FROM financials").fetchone()[0]
             universe= conn.execute("SELECT COUNT(*) FROM tickers").fetchone()[0]
-        return {"buy": buy, "watch": watch, "error": error, "scanned": scanned, "universe": universe}
+        return {"buy": buy, "trap": trap, "watch": watch, "error": error, "scanned": scanned, "universe": universe}

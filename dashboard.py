@@ -10,7 +10,7 @@ from flask import Flask, Response, jsonify, render_template, request
 
 import config
 from db import DatabaseService
-from db.schema import FLAG_BUY_CANDIDATE, FLAG_WATCHLIST
+from db.schema import FLAG_BUY_CANDIDATE, FLAG_TRAP_DEMOTED, FLAG_WATCHLIST
 
 app = Flask(__name__)
 db  = DatabaseService(config.DB_PATH)
@@ -30,11 +30,12 @@ def index():
 @app.route("/api/scan")
 def api_scan():
     buy   = [_ticker_row(r) for r in db.get_flagged_tickers(FLAG_BUY_CANDIDATE)]
+    trap  = [_ticker_row(r) for r in db.get_flagged_tickers(FLAG_TRAP_DEMOTED)]
     watch = [_ticker_row(r) for r in db.get_flagged_tickers(FLAG_WATCHLIST)]
     stats = db.get_scan_stats()
     history = db.get_scan_history()
     stats["last_scan"] = dict(history[0]) if history else None
-    return jsonify({"buy": buy, "watch": watch, "stats": stats})
+    return jsonify({"buy": buy, "trap": trap, "watch": watch, "stats": stats})
 
 
 # Ordered (header, sqlite-column) pairs for the Market Scan CSV export.
@@ -45,6 +46,8 @@ _SCAN_EXPORT_COLUMNS = [
     ("sector",            "sector"),
     ("exchange",          "exchange"),
     ("flag",              "flag"),
+    ("trap_flag",         "trap_flag"),
+    ("trap_reason",       "trap_reason"),
     ("scan_date",         "scan_date"),
     ("peg",               "peg_ratio"),
     ("peg_forward",       "peg_ratio_forward"),
@@ -59,6 +62,10 @@ _SCAN_EXPORT_COLUMNS = [
     ("avg_volume",        "avg_volume"),
     ("debt_equity",       "debt_equity"),
     ("free_cash_flow",    "free_cash_flow"),
+    ("fcf_conversion",    "fcf_conversion"),
+    ("net_debt_ebitda",   "net_debt_ebitda"),
+    ("return_on_assets",  "return_on_assets"),
+    ("pct_from_52w_high", "pct_from_52w_high"),
     ("gross_margins",     "gross_margins"),
     ("operating_margins", "operating_margins"),
     ("return_on_equity",  "return_on_equity"),
@@ -70,6 +77,7 @@ _SCAN_EXPORT_COLUMNS = [
 @app.route("/api/scan/export.csv")
 def api_scan_export():
     rows = (db.get_flagged_tickers(FLAG_BUY_CANDIDATE)
+            + db.get_flagged_tickers(FLAG_TRAP_DEMOTED)
             + db.get_flagged_tickers(FLAG_WATCHLIST))
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -222,6 +230,14 @@ def api_holdings_delete(holding_id):
     return jsonify({"ok": True})
 
 
+@app.route("/api/ticker/<sym>")
+def api_ticker_detail(sym):
+    r = db.get_ticker_detail(sym)
+    if not r:
+        return jsonify({"error": "not found"}), 404
+    return jsonify(_detail_row(r))
+
+
 @app.route("/api/browse")
 def api_browse():
     flag   = request.args.get("flag") or None
@@ -240,6 +256,13 @@ def api_log():
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+_SIGNAL_BY_FLAG = {
+    FLAG_BUY_CANDIDATE: "buy",
+    FLAG_TRAP_DEMOTED:  "trap",
+    FLAG_WATCHLIST:     "watch",
+}
+
+
 def _ticker_row(r):
     return {
         "sym":      r["ticker"],
@@ -254,7 +277,12 @@ def _ticker_row(r):
         "mcap":     r["market_cap"],
         "volume":   r["avg_volume"],
         "de":       r["debt_equity"],
-        "signal":   "buy" if r["flag"] == FLAG_BUY_CANDIDATE else "watch",
+        "signal":   _SIGNAL_BY_FLAG.get(r["flag"], "watch"),
+        "trap_reason": r["trap_reason"],
+        "fcf_conv":    r["fcf_conversion"],
+        "nd_ebitda":   r["net_debt_ebitda"],
+        "roa":         r["return_on_assets"],
+        "from_high":   r["pct_from_52w_high"],
         "notes":    r["notes"],
         "scan_date":r["scan_date"],
     }
@@ -262,7 +290,7 @@ def _ticker_row(r):
 
 def _watchlist_row(r):
     flag   = r["flag"] or "UNSCANNED"
-    signal = {"BUY_CANDIDATE": "buy", "WATCHLIST": "watch"}.get(flag, "none")
+    signal = _SIGNAL_BY_FLAG.get(flag, "none")
     return {
         "sym":      r["ticker"],
         "name":     r["company_name"] or r["ticker"],
@@ -303,7 +331,7 @@ def _holding_row(r):
 
 def _browse_row(r):
     flag = r["flag"] or "PASS"
-    signal = {"BUY_CANDIDATE": "buy", "WATCHLIST": "watch"}.get(flag, "none")
+    signal = _SIGNAL_BY_FLAG.get(flag, "none")
     return {
         "sym":      r["ticker"],
         "name":     r["company_name"] or r["ticker"],
@@ -321,6 +349,51 @@ def _browse_row(r):
         "signal":   signal,
         "notes":    r["notes"],
         "scan_date":r["scan_date"],
+    }
+
+
+def _detail_row(r):
+    """Every stored financial field for one ticker — flat dict, raw numbers; the
+    frontend groups and formats. Backs the detail drawer."""
+    return {
+        "sym":       r["ticker"],
+        "name":      r["company_name"] or r["ticker"],
+        "sector":    r["sector"] or "—",
+        "industry":  r["industry"] or "—",
+        "exchange":  r["exchange"] or "—",
+        "flag":      r["flag"],
+        "signal":    _SIGNAL_BY_FLAG.get(r["flag"], "none"),
+        "notes":     r["notes"],
+        "flag_date": r["flag_date"],
+        "scan_date": r["scan_date"],
+        # valuation
+        "peg":       r["peg_ratio"],
+        "peg_fwd":   r["peg_ratio_forward"],
+        "pe":        r["pe_ratio"],
+        # growth
+        "eps_ttm":   r["eps_ttm"],
+        "eps_yoy":   r["eps_growth_yoy"],
+        "eps_cagr":  r["eps_growth_cagr"],
+        "eps_avg":   r["eps_growth_avg"],
+        "rev_yoy":   r["revenue_growth_yoy"],
+        "rev_ttm":   r["revenue_ttm"],
+        # quality
+        "fcf_conv":  r["fcf_conversion"],
+        "roe":       r["return_on_equity"],
+        "roa":       r["return_on_assets"],
+        "gross_m":   r["gross_margins"],
+        "op_m":      r["operating_margins"],
+        "fcf":       r["free_cash_flow"],
+        # risk
+        "nd_ebitda": r["net_debt_ebitda"],
+        "de":        r["debt_equity"],
+        "from_high": r["pct_from_52w_high"],
+        # meta
+        "mcap":      r["market_cap"],
+        "volume":    r["avg_volume"],
+        # trap
+        "trap_flag":   r["trap_flag"],
+        "trap_reason": r["trap_reason"],
     }
 
 

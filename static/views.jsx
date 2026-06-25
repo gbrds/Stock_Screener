@@ -137,8 +137,8 @@ function MarketScan({ rows, query, rowStyle, onSelect, selected }) {
 }
 
 /* ============ WATCHLIST (user-curated) ============ */
-const WFLAG_COLORS = { BUY_CANDIDATE: 'var(--green)', WATCHLIST: 'var(--yellow)', PASS: 'var(--text-dim)', ERROR: 'var(--red)', UNSCANNED: 'var(--text-faint)' };
-const WFLAG_LABELS = { BUY_CANDIDATE: 'Buy', WATCHLIST: 'Near miss', PASS: 'Pass', ERROR: 'Error', UNSCANNED: 'Not scanned' };
+const WFLAG_COLORS = { BUY_CANDIDATE: 'var(--green)', TRAP_DEMOTED: 'var(--red)', WATCHLIST: 'var(--yellow)', PASS: 'var(--text-dim)', ERROR: 'var(--red)', UNSCANNED: 'var(--text-faint)' };
+const WFLAG_LABELS = { BUY_CANDIDATE: 'Buy', TRAP_DEMOTED: 'Trap', WATCHLIST: 'Near miss', PASS: 'Pass', ERROR: 'Error', UNSCANNED: 'Not scanned' };
 
 function Watchlist({ rows, query, rowStyle, onSelect, selected, onRemove }) {
   const { sort, onSort, sorted } = useSort('added_date', 'desc');
@@ -287,8 +287,8 @@ function Holdings({ rows, query, rowStyle, onSelect, selected, onDelete }) {
 }
 
 /* ============ BROWSE ALL ============ */
-const FLAG_LABELS = { ALL: 'All', BUY_CANDIDATE: 'Buy', WATCHLIST: 'Watch', PASS: 'Pass', ERROR: 'Error' };
-const FLAG_COLORS = { BUY_CANDIDATE: 'var(--green)', WATCHLIST: 'var(--yellow)', PASS: 'var(--text-dim)', ERROR: 'var(--red)', ALL: 'var(--text-dim)' };
+const FLAG_LABELS = { ALL: 'All', BUY_CANDIDATE: 'Buy', TRAP_DEMOTED: 'Trap', WATCHLIST: 'Watch', PASS: 'Pass', ERROR: 'Error' };
+const FLAG_COLORS = { BUY_CANDIDATE: 'var(--green)', TRAP_DEMOTED: 'var(--red)', WATCHLIST: 'var(--yellow)', PASS: 'var(--text-dim)', ERROR: 'var(--red)', ALL: 'var(--text-dim)' };
 
 function Browse({ rows, query, rowStyle, onSelect, selected, flagFilter, onFlagFilter, total, page, totalPages, onPage }) {
   const { sort, onSort, sorted } = useSort('peg', 'asc');
@@ -417,6 +417,11 @@ function ScanStrip({ stats }) {
         <div className="stat-label">Buy Candidates</div>
         <div className="stat-val" style={{ color: 'var(--green)' }}>{s.buy || 0}</div>
         <div className="stat-sub up">PEG 0.6–1.0, all criteria</div>
+      </div>
+      <div className="stat">
+        <div className="stat-label">Trap-demoted</div>
+        <div className="stat-val" style={{ color: 'var(--red)' }}>{s.trap || 0}</div>
+        <div className="stat-sub" style={{ color: 'var(--red)' }}>vetoed: falling earnings</div>
       </div>
       <div className="stat">
         <div className="stat-label">Watchlist</div>

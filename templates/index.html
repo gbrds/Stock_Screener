@@ -217,15 +217,19 @@
   .sigdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; }
   .sigdot.buy   { background: var(--green); }
   .sigdot.watch { background: var(--yellow); }
+  .sigdot.trap  { background: var(--red); }
   .sigdot.none  { background: #3a3a42; }
 
   tbody[data-rowstyle="border"] tr.buy   td:first-child { box-shadow: inset 2px 0 0 var(--green); }
   tbody[data-rowstyle="border"] tr.watch td:first-child { box-shadow: inset 2px 0 0 var(--yellow); }
+  tbody[data-rowstyle="border"] tr.trap  td:first-child { box-shadow: inset 2px 0 0 var(--red); }
 
   tbody[data-rowstyle="fill"] tr.buy   td { background: var(--green-soft); }
   tbody[data-rowstyle="fill"] tr.watch td { background: var(--yellow-soft); }
+  tbody[data-rowstyle="fill"] tr.trap  td { background: var(--red-soft); }
   tbody[data-rowstyle="fill"] tr.buy:hover   td,
-  tbody[data-rowstyle="fill"] tr.watch:hover td { background: var(--row-hover); }
+  tbody[data-rowstyle="fill"] tr.watch:hover td,
+  tbody[data-rowstyle="fill"] tr.trap:hover  td { background: var(--row-hover); }
 
   tbody[data-rowstyle="border"] .sigdot,
   tbody[data-rowstyle="fill"]   .sigdot { opacity: 0; }
@@ -236,6 +240,7 @@
   }
   .badge.buy   { color: var(--green);  background: var(--green-soft); }
   .badge.watch { color: var(--yellow); background: var(--yellow-soft); }
+  .badge.trap  { color: var(--red);    background: var(--red-soft); }
   .badge.none  { color: var(--text-faint); background: #1f1f25; }
 
   /* ---- Summary strip ---- */
