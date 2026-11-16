@@ -1,0 +1,496 @@
+# Stock Screener v3 — Plan
+
+**Written by:** Claude (Fable 5.2, Anthropic) in a planning session on 2026-11-16.
+**Intended implementer:** Claude Sonnet, one phase per session.
+**Replaces:** `screener-v2-spec.md` (its unfinished parts are carried over in [Deferred](#deferred-carried-over-from-screener-v2-spec)).
+
+Three goals, in the order they get built:
+
+1. Clean up the backend so two front doors (web dashboard, MCP) can share it, and fix the bugs listed below.
+2. Expose the screener as an **MCP server** at `http://<server-ip>:5000/mcp`, with an **MCP App** (interactive UI rendered inside Claude Desktop).
+3. Move the web dashboard to a real build (Vite + React 19) and use **UI SDK** for its interactive parts.
+
+---
+
+## How to use this file (implementer: read this first)
+
+- Do **one phase per session**. Each phase has a scope, a "do not touch" list, and a gate. Do not start the next phase in the same session.
+- The gate is the definition of done. Run every gate command and paste what it printed in your hand-off. If a gate fails, say so; do not weaken the gate.
+- Steps marked **NEEDS HUMAN** require the repo owner to look at something (usually Claude Desktop). Prepare everything, then stop and ask.
+- Items marked **VERIFY** are things the planner could not confirm from documentation. Check them against the installed package (see next point) before writing code that depends on them.
+- **Do not write beta-library code from memory.** `@ui-sdk/*` is `0.1.0-beta`, `fastmcp` is on 4.x, `@modelcontextprotocol/ext-apps` is on 2.x, Vite is on 8, TypeScript on 7. All are newer than most training data. Read:
+  - UI SDK: the Markdown docs shipped inside `node_modules/@ui-sdk/react` and `node_modules/@ui-sdk/core` (the docs say each package bundles docs for its installed version), or `https://ui-sdk.dev/docs/...` with `.md` appended.
+  - MCP Apps: `https://modelcontextprotocol.io/extensions/apps/build.md` and `https://apps.extensions.modelcontextprotocol.io/api/`.
+  - FastMCP: `https://gofastmcp.com/apps/low-level.md` and `https://gofastmcp.com/deployment/http.md`.
+- When this plan and the code disagree, the code is the truth about what exists; this plan is the truth about where it should go. If a step turns out to be wrong or impossible, stop and report rather than improvising a different design.
+- After finishing a phase, tick it in the [Status](#status) table and add anything the next session must know under that phase's "Notes from implementation".
+
+### Status
+
+| Phase | What | Size | Done |
+|---|---|---|---|
+| 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ☐ |
+| 1 | Backend foundation: tests, service layer, bug fixes | L | ☐ |
+| 2 | MCP server (text tools), mounted at `/mcp` | M | ☐ |
+| 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☐ |
+| 4 | Web dashboard migration to Vite + React 19 + UI SDK | L | ☐ |
+| 5 | Repo hygiene | S | ☐ |
+
+---
+
+## Facts this plan rests on
+
+Checked on 2026-11-16 from docs and registries (not from running code, unless stated):
+
+| Fact | Source |
+|---|---|
+| UI SDK is beta, **unstyled**, React ≥ 19, `@types/react` ≥ 19.2.10. Install `@ui-sdk/react` + `@ui-sdk/core`. Import per component (`@ui-sdk/react/dialog`); there is no root import. Optional default look: `import "@ui-sdk/core/web.css"`. | ui-sdk.dev/docs/react/installation, `npm view` |
+| UI SDK has Dialog, Alert Dialog, Drawer, Tabs, Segmented Control, Toast, Pagination, Tooltip, Combobox, Progress, Meter, Number Input, Field, Menu. It has **no Table and no Chart**. | ui-sdk.dev/docs/components |
+| An MCP App = a tool whose metadata points (`_meta.ui.resourceUri`) at a `ui://` resource served as `text/html;profile=mcp-app`. It renders in a sandboxed iframe with **deny-by-default CSP**: only inline script/style unless domains are declared. Bundling everything into one HTML file avoids CSP work. | modelcontextprotocol.io/docs/extensions/apps, build guide |
+| In the iframe, `App` from `@modelcontextprotocol/ext-apps`: `connect()`, `callServerTool({name, arguments})`, `updateModelContext`, `sendMessage`, `getHostContext`. The `on*` setters are **deprecated**; use `addEventListener("toolresult" \| "toolinput" \| "hostcontextchanged", …)` and register **before** `connect()`. | ext-apps API docs (2.x) |
+| FastMCP (≥ 3.0): `@mcp.tool(app=AppConfig(resource_uri="ui://…"))` + `@mcp.resource("ui://…")`; `ui://` resources get the right MIME type automatically. `mcp.http_app(path="/")` gives an ASGI app; the outer Starlette app **must** be given `lifespan=mcp_app.lifespan`. | gofastmcp.com |
+| Claude Desktop supports MCP Apps. | modelcontextprotocol.io |
+| Latest versions today: `@ui-sdk/react` 0.1.0-beta.3, `@modelcontextprotocol/ext-apps` 2.0.4, `mcp-remote` 0.16.6, `vite` 8.3.8, `vite-plugin-singlefile` 2.3.4, `react` 19.3.1, `typescript` 7.0.2, `@vitejs/plugin-react` 6.3.0, `fastmcp` 4.2.0, `a2wsgi` 1.10.10, `pytest` 9.2.0, `uvicorn` 0.54.0. Local: Python 3.13.14, Node 24.16.0, npm 11.13.0. | `npm view`, `pip index versions` |
+
+**Not confirmed (Phase 0 exists to settle these):**
+
+- That an MCP App renders in Claude Desktop when the server is reached through `mcp-remote` (docs only show the custom-connector route).
+- That `mcp-remote` accepts a plain-`http://` LAN address. Planner's recollection is that it needs `--allow-http` for non-localhost; **VERIFY** in its README.
+- That FastMCP's HTTP transport accepts requests whose `Host` header is a LAN IP. MCP SDKs have DNS-rebinding protection that can reject non-localhost hosts; **VERIFY** and find the allow-list setting if so.
+- That mounting at `/mcp` with inner path `/` serves `/mcp` without a redirect to `/mcp/`. **VERIFY**; if it redirects, use whichever URL works and record it.
+- That the FastMCP Apps API read from the docs is unchanged in 4.x.
+- That UI SDK components work inside the sandboxed iframe from a single-file bundle.
+
+---
+
+## Decisions already made (do not reopen)
+
+| Decision | Why |
+|---|---|
+| MCP server is **Python (FastMCP)**, in the same process and on the same port as the dashboard, at `/mcp`. | Owner's request (same IP:port, extra prefix). One language, reuses `DatabaseService`, one thing to start, existing firewall rule already covers it. |
+| Startup stays manual: `python dashboard.py`. | Owner's request. |
+| UI SDK is used for **both** the MCP App and the dashboard, **MCP App first**. A go/no-go on UI SDK happens at the end of Phase 3. | Both need a build step anyway; the App is a small surface to test a beta library on. |
+| MCP write access: watchlist add/remove, scan start/stop. **Not** exposed: holdings edits, wipe, reset. | Owner agreed. Destructive or money-shaped actions stay behind the dashboard. |
+| EPS growth maths gets fixed even though flags will change. | Owner agreed. |
+| New dependencies approved: `fastmcp`, `a2wsgi`, `pytest`; `react`/`react-dom` 19, `typescript`, `vite`, `@vitejs/plugin-react`, `vite-plugin-singlefile`, `@ui-sdk/react`, `@ui-sdk/core`, `@modelcontextprotocol/ext-apps`. Anything beyond this list: ask first. | Owner agreed. |
+| Tables stay hand-rolled; existing CSS tokens in `templates/index.html` are the visual identity. | UI SDK has no table and is unstyled. |
+| **Built UI is committed** (`ui/dist/` tracked in git). | Server deploys by `git pull` and has no Node. Keeps the server Python-only. |
+| UI code is TypeScript. | `tsc --noEmit` is a cheap, automatic gate. |
+| `static/tweaks-panel.jsx` is dropped in Phase 4; current `TWEAK_DEFAULTS` values become constants. | It is a leftover from the design prototype (edit-mode host protocol), not a product feature. Planner's call; owner can veto. |
+
+---
+
+## Two machines — read before running anything
+
+- **This repo checkout is the dev/client machine.** Its `data/screener.db` has tickers but (as of the last note) no financials. Claude Desktop runs here.
+- **The server** is a separate Windows PC on the LAN, running `python dashboard.py` 24/7 with the real scan data. It is updated by `git pull` + restart. Port 5000 is firewalled to the client's IP.
+- Consequences:
+  - You cannot check "does the BUY list look sane" on this machine.
+  - Never point tests or seed scripts at `data/screener.db`. Use the `SCREENER_DB_PATH` override added in Phase 1.
+  - After any phase that adds Python deps, the hand-off must tell the owner to run `pip install -r requirements.txt` on the server.
+
+---
+
+## Target architecture
+
+```
+dashboard.py            Entry point (unchanged command). Builds the Flask app, mounts it
+                        together with the MCP app under one Starlette app, runs uvicorn on :5000.
+core/
+  serialize.py          ONE row→dict serializer. Replaces the five _x_row functions.
+  services.py           Read/write use-cases returning plain dicts. No Flask, no MCP imports.
+  scan_control.py       start / stop / status with a real liveness check.
+mcp_server.py           FastMCP instance. Thin tools over core/services.py. Serves ui/dist/mcp-app.html.
+db/                     DatabaseService + migrations (005 added).
+scanner.py screener.py batch_runner.py config.py ticker_fetcher.py      As today, with fixes.
+ui/                     One Vite + React 19 + TypeScript workspace.
+  src/shared/           tokens.css, format.ts, types.ts, FlagBadge, StockTable, StockDetail
+  src/mcp-app/          MCP App entry  → ui/dist/mcp-app.html (single file)
+  src/web/              Dashboard entry → ui/dist/web/
+tests/                  pytest, temp DB only.
+tools/seed_demo.py      Fills a throwaway DB with fake scan data for local UI work.
+```
+
+Rule that keeps this honest: **Flask routes and MCP tools contain no SQL and no row-shaping.** They parse input, call `core.services`, return the result.
+
+Request flow:
+
+```
+Browser ──HTTP──▶ :5000 /            Flask (via a2wsgi)  ─┐
+Claude Desktop ─stdio─▶ mcp-remote ─HTTP─▶ :5000 /mcp  FastMCP ─┤─▶ core.services ─▶ DatabaseService ─▶ SQLite
+MCP App iframe ─postMessage─▶ Claude Desktop ─(same path as above)┘
+batch_runner.py (separate process) ───────────────────────────────▶ DatabaseService
+```
+
+---
+
+## Bugs to fix (all found by reading code; none reproduced by running)
+
+| # | Bug | Where | Fixed in |
+|---|---|---|---|
+| B1 | A resumed scan never goes back to `running`; the row stays `paused` while the runner works. UI shows "Scan paused", auto-refresh stops, and the wipe / holdings-scan guards (which test for `running`) let you wipe mid-scan. | `batch_runner.py:54` | 1 |
+| B2 | Start assumes any `running` row is a ghost. Pressing Start twice pauses the live row and spawns a second runner; both scan at once. | `dashboard.py:181`, `database_service.py:233` | 1 |
+| B3 | Stop on a paused scan sets `stop_requested`; the next resume then halts after one batch. | `dashboard.py:154` | 1 |
+| B4 | A transient fetch failure (rate limit, network) is recorded as `ERROR — No usable data`, overwriting a good flag. It is indistinguishable from "not an equity" and is never retried. | `scanner.py:82-155`, `scanner.py:176` | 1 |
+| B5 | EPS growth filters out loss years, then treats what is left as consecutive. Growth is overstated and PEG understated for any company with a loss year in the window. | `scanner.py:54` | 1 |
+| B6 | Same-day rescan is silently ignored (`INSERT OR IGNORE`), so the Holdings "Refresh data" button does nothing on a scan day. | `database_service.py:109` | 1 |
+| B7 | Holdings view maps flags by hand and has no case for `TRAP_DEMOTED`, so a trap-demoted holding shows no signal. | `dashboard.py:314` | 1 |
+| B8 | `/api/browse` returns 500 for a non-numeric `limit`/`offset`. | `dashboard.py:245` | 1 |
+| B9 | Holdings accept negative numbers and `nan`/`inf`. A `nan` makes `/api/holdings` emit invalid JSON and breaks the view. Watchlist accepts any string of any length. | `dashboard.py:101`, `:210` | 1 |
+| B10 | `test_db.py` writes a `TEST` ticker into the real DB (`scanner.py` has a filter to hide it). | `test_db.py` | 1 |
+| B11 | Unauthenticated destructive POSTs (`/api/wipe`, `/api/reset-scan`) are reachable by a cross-site form post from any page opened on the client PC. | `dashboard.py:195-207` | 4 |
+| B12 | Dashboard loads React dev builds and compiles JSX in the browser from unpkg; the page needs internet to render. | `templates/index.html:342-354` | 4 |
+
+---
+
+## Phase 0 — Spike (throwaway)
+
+**Goal:** answer every "Not confirmed" item above before real work depends on it.
+**Branch:** `spike/mcp-app`. Never merged. Only the findings (written into this file on `master`) survive.
+
+Build the smallest possible thing in a `spike/` folder:
+
+1. `spike/server.py`: Starlette app that mounts (a) a FastMCP server at `/mcp` with one tool `hello(name)` linked to `ui://spike/app.html`, and (b) a two-line Flask app at `/` via `a2wsgi.WSGIMiddleware`. Run with uvicorn on `0.0.0.0:5000`. Mount `/mcp` **before** `/`.
+2. `spike/ui/`: Vite + React 19 + TS + `vite-plugin-singlefile`. One page that:
+   - connects with `App`, shows the `hello` tool result,
+   - has a button that calls `hello` again via `callServerTool`,
+   - renders one UI SDK `Drawer` (or `Dialog`) that opens and closes,
+   - has a button that calls `updateModelContext` with a short string.
+3. Claude Desktop config entry (give the owner the exact JSON; on Windows `npx` may need to be launched as `cmd /c npx`, **VERIFY**):
+   ```json
+   { "mcpServers": { "screener-spike": {
+       "command": "npx",
+       "args": ["-y", "mcp-remote", "http://<LAN-IP-of-this-machine>:5000/mcp", "--allow-http"] } } }
+   ```
+   Use this machine's **LAN IP, not `localhost`**, so the test matches how the real server will be reached.
+
+**Gate (NEEDS HUMAN for 3–6):**
+
+1. `curl` to `/` returns the Flask page; an MCP `initialize` POST to `/mcp` succeeds.
+2. Same two requests succeed against the LAN IP (not just `localhost`).
+3. Claude Desktop lists the `hello` tool.
+4. Calling it renders the UI inline.
+5. The UI SDK component opens/closes and is keyboard-usable in the iframe.
+6. After pressing the context button, Claude can answer "what did the app just tell you?".
+
+**Write down** in "Notes from implementation" below: the exact working mcp-remote args, the exact URL (trailing slash or not), any Host-header / allowed-hosts setting needed, the pinned versions that worked, and whether the model sees `structuredContent`.
+
+**If 4 fails** (Apps do not render through mcp-remote): stop. Report to the owner with the options — (a) Claude Desktop custom connector through a tunnel, as in the official guide; (b) keep MCP text-only. Phases 1–2 are unaffected either way.
+
+### Notes from implementation
+_(empty)_
+
+---
+
+## Phase 1 — Backend foundation
+
+**Goal:** tests exist, there is one service layer, the bugs B1–B10 are fixed. The dashboard looks and behaves the same except where a bug is fixed.
+**Do not touch:** anything under `static/` or `templates/` (the old frontend keeps working against the same JSON keys); no MCP code yet.
+**Commit after each numbered step** so a bad step can be reverted alone.
+
+### 1.1 Test harness
+
+- Add `pytest` to a new `requirements-dev.txt` (which starts with `-r requirements.txt`).
+- `config.py`: `DB_PATH = Path(os.environ.get("SCREENER_DB_PATH") or BASE_DIR / "data" / "screener.db")`.
+- `tests/conftest.py`: a `db` fixture that builds a `DatabaseService` on `tmp_path`, runs `initialize()`, and yields it. A `seeded_db` fixture that inserts ~12 tickers covering every flag, one with no financials, one holding, one watchlist entry.
+- Delete `test_db.py` and remove the `!= 'TEST'` filter in `scanner.py`'s `__main__` block (B10).
+- First tests: migrations apply cleanly; `evaluate()` returns each flag for a hand-built row; `compute_trap()` for its three conditions and for missing forward data.
+
+### 1.2 Migration `005`
+
+`db/migrations/005_latest_view_heartbeat_eps_history.sql`:
+
+- `CREATE VIEW latest_financials AS` — one row per `ticker_id`, the row with the greatest `scan_date`. Then replace the six copy-pasted `JOIN (SELECT ticker_id, MAX(scan_date) …)` blocks in `database_service.py` with a join on this view. Queries must return the same columns as before.
+- `ALTER TABLE scan_state ADD COLUMN heartbeat_at TEXT;`
+- `ALTER TABLE financials ADD COLUMN eps_history TEXT;` — JSON array of annual diluted EPS, newest first, `null` for missing years. Lets growth be re-derived later without a rescan and gives the UI something to chart.
+
+Test: for each rewritten query, a seeded DB with two scan dates per ticker returns only the newer row.
+
+### 1.3 Serializer and service layer
+
+- `core/serialize.py`: `stock_dict(row) -> dict`. A superset of today's `_detail_row` keys (`sym, name, sector, industry, exchange, flag, signal, notes, flag_date, scan_date, peg, peg_fwd, pe, eps_ttm, eps_yoy, eps_cagr, eps_avg, eps_history, rev_yoy, rev_ttm, fcf_conv, roe, roa, gross_m, op_m, fcf, nd_ebitda, de, from_high, mcap, volume, trap_flag, trap_reason`). Missing columns in a given query → key present with `None`. `signal` always comes from one map: `BUY_CANDIDATE→buy, TRAP_DEMOTED→trap, WATCHLIST→watch`, anything else `none`.
+- Holdings rows add `id, shares, cost` and keep a `status` key equal to `signal` (old frontend reads `status`). This fixes B7.
+- Watchlist rows add `note, added_date`; `flag` falls back to `"UNSCANNED"` as today.
+- `core/services.py` — functions, each returning JSON-ready dicts:
+  `scan_overview()`, `browse(flag, q, sort, limit, offset)`, `stock_detail(symbol)`, `watchlist()`, `watchlist_add(symbol, note)`, `watchlist_remove(symbol)`, `holdings()`, `holding_add(symbol, shares, cost)`, `holding_delete(id)`, `criteria()` (thresholds from `config`), `scan_log(n)`, `export_rows()`.
+- Rewrite every route in `dashboard.py` as: parse → call service → `jsonify`. Delete the `_x_row` helpers. Response JSON keys must stay a superset of what the old frontend reads; check against the `fetch(` call sites in `static/app.jsx`.
+
+**Input validation** (lives in `core/services.py`, so web and MCP share it; raise a `ValidationError` that Flask maps to 400):
+
+| Input | Rule |
+|---|---|
+| `symbol` | upper-cased, matches `^[A-Z0-9.\-]{1,10}$`, **and exists in `tickers`** |
+| watchlist `note` | optional, stripped, ≤ 200 chars |
+| `shares`, `cost` | finite floats, `> 0` |
+| `limit` | int, clamped 1–200 (default 25 for MCP, 100 for web) |
+| `offset` | int ≥ 0 |
+| `flag` | one of the five flag constants or `ALL` |
+| `sort` | key into a fixed whitelist dict mapping to SQL column names (`peg, pe, mcap, eps_cagr, rev_yoy, from_high`); never interpolate user text into SQL |
+| `q` | stripped, ≤ 50 chars, passed only as a bound `LIKE` parameter |
+
+Fixes B8 and B9. Tests: each rule's accept and reject case.
+
+### 1.4 Scan control (B1, B2, B3)
+
+Liveness rule: a scan is **live** when `status = 'running'` and `heartbeat_at` is newer than `config.SCAN_HEARTBEAT_TIMEOUT_S` (new, 180).
+
+- `batch_runner.run_scan`: claim the scan inside one `BEGIN IMMEDIATE` transaction (new `DatabaseService.claim_scan()`):
+  - live scan exists → log and exit, change nothing;
+  - `running` but stale → treat as paused;
+  - `paused` → set `status='running'`, `stop_requested=0`, `heartbeat_at=now`, resume from `last_ticker_id`;
+  - none → create a new row with `heartbeat_at=now`.
+  Because the claim is atomic, a double spawn is harmless: the second runner sees a live scan and exits.
+- Runner updates `heartbeat_at` after **every ticker** (not every batch).
+- `core/scan_control.py`:
+  - `status()` → today's `/api/status` payload plus `live: bool`;
+  - `start()` → if live: `{"ok": False, "reason": "already running"}`; else spawn the runner;
+  - `stop()` → only if live: set `stop_requested`. If `running` but stale: mark paused. If paused: no-op with a reason.
+- Guards for wipe, reset and holdings-scan use `live`, not `status == 'running'`.
+- `_boot_recovery` keeps its behaviour but goes through `scan_control`.
+- Remove `mark_running_as_paused()` once nothing calls it.
+
+Tests (no subprocess; call `claim_scan()` directly): fresh claim; second claim while live is refused; stale `running` is reclaimed and resumes from the saved id; stop on paused does not set the flag; a resumed scan reads as `running`.
+
+### 1.5 Fetch outcomes (B4, B6)
+
+- `pull_ticker_data` returns one of three outcomes instead of `tuple | None`:
+  - **OK** (data, sector, industry);
+  - **UNUSABLE** — `quoteType` present and not `EQUITY`, no market cap, or too little EPS history. Permanent for this scan;
+  - **FAILED** — any exception, or an empty `info`. Possibly transient.
+- `scan_ticker`:
+  - UNUSABLE → flag `ERROR` with a note saying why (as today, clearer note);
+  - FAILED → **do not touch an existing flag**. Only if the ticker has no flag at all, write `ERROR` with note `fetch failed`. Return `'FAIL'`.
+- `run_scan` collects FAILED ticker ids and, after the main loop, retries them once with the same batching and sleep. Log how many recovered.
+- `insert_financials` becomes an upsert on `(ticker_id, scan_date)` so a same-day rescan refreshes the row (B6). Return value: the row id, always.
+- Store `eps_history` (JSON) in the financials row.
+
+Tests with a fake `yf.Ticker` (monkeypatch `scanner.yf`): each outcome; a FAILED pull leaves a prior `BUY_CANDIDATE` flag intact; a same-day second scan updates the stored numbers.
+
+### 1.6 EPS growth (B5)
+
+Replace `_calc_eps_growth`. Input: annual EPS, newest first, as stored in `eps_history` (keep `None` for missing years instead of dropping them, so positions still mean years).
+
+- **yoy** = `(h[0] − h[1]) / h[1]` when both exist and `h[1] > 0`; else `None`. (A negative `h[0]` gives a large negative yoy, which is correct and feeds the trap veto.)
+- **cagr**: needs `h[0] > 0`. Take `j` = the largest index with `h[j] > 0`, `j ≥ 1`. `cagr = (h[0] / h[j]) ** (1 / j) − 1`. The exponent uses `j`, the real number of years spanned.
+- **avg** = mean of adjacent-year growth over pairs whose base year is `> 0`; `None` if there are none.
+
+Required test vectors:
+
+| History (newest first) | yoy | cagr |
+|---|---|---|
+| `[1.21, 1.10, 1.00]` | 0.10 | 0.10 |
+| `[2.0, -1.0, 1.0, 0.5]` | `None` | 0.5874 (3-year span) |
+| `[-1.0, 2.0, 1.0]` | −1.5 | `None` |
+| `[2.0, 1.0, -3.0]` | 1.0 | 1.0 (1-year span) |
+| `[2.0, None, 1.0]` | `None` | 0.4142 (2-year span) |
+| `[1.0]` | `None` | `None` |
+
+The `MIN_FISCAL_YEARS` skip rule stays as it is. Stored growth numbers only change when a ticker is rescanned; say so in the hand-off — **the owner needs to run a fresh full scan on the server** before the BUY list reflects the fix.
+
+### Gate
+
+```
+venv/Scripts/python.exe -m pytest -q                      # all green
+venv/Scripts/python.exe -c "import dashboard, batch_runner, scanner, screener"
+SCREENER_DB_PATH=<tmp> venv/Scripts/python.exe tools/seed_demo.py   # then start dashboard on that DB
+```
+
+Then, against the seeded DB with the dashboard running: every `/api/*` GET the old frontend calls returns 200 with the keys it reads, and the page loads with no console errors. (Write `tools/seed_demo.py` in this phase; it reuses the `seeded_db` data and refuses to run when `SCREENER_DB_PATH` is unset.)
+
+### Notes from implementation
+_(empty)_
+
+---
+
+## Phase 2 — MCP server (text only)
+
+**Goal:** Claude Desktop can query and lightly control the screener. No UI yet.
+**Do not touch:** `static/`, `templates/`, scan loop.
+
+### 2.1 Serving
+
+- `requirements.txt`: add `fastmcp` and `a2wsgi`, pinned to the versions proven in Phase 0.
+- `mcp_server.py`: `mcp = FastMCP("Stock Screener", instructions=…)`. Tools only call `core.services` / `core.scan_control`.
+- `dashboard.py` `__main__`: build a Starlette app with `Mount("/mcp", mcp_app)` then `Mount("/", WSGIMiddleware(flask_app))`, `lifespan=mcp_app.lifespan`, and run it with `uvicorn.run(app, host="0.0.0.0", port=5000)`. Apply whatever Host / path settings Phase 0 recorded. `db.initialize()` and `_boot_recovery()` still run first. The command stays `python dashboard.py`.
+
+### 2.2 Tools
+
+Names and behaviour are fixed here; write each description for a model that knows nothing about this project.
+
+| Tool | Args | Returns |
+|---|---|---|
+| `screen_stocks` | `flag` (default `BUY_CANDIDATE`), `query?`, `sort` (default `peg`), `limit` (default 25), `offset` (0) | Matching stocks + `total` + scan freshness |
+| `get_stock` | `symbol` | Every stored field for one ticker, incl. flag notes, trap reason, EPS history |
+| `get_holdings` | – | Holdings with latest numbers and signal |
+| `get_watchlist` | – | User watchlist with latest numbers and signal |
+| `add_to_watchlist` | `symbol`, `note?` | Confirmation |
+| `remove_from_watchlist` | `symbol` | Confirmation |
+| `get_scan_status` | – | Live/paused/idle, progress, last completed scan, counts per flag |
+| `start_scan` | – | Started, or why not |
+| `stop_scan` | – | Stop requested, or why not |
+| `get_screening_criteria` | – | The thresholds and what each flag means |
+
+Rules:
+
+- Each tool returns **structured data plus a short text rendering** (a compact table, ratios to 2 dp, percentages as `+12%`). Read FastMCP's docs for how to return both (**VERIFY**: `ToolResult` / `structured_content`).
+- Validation errors come back as tool errors with a plain message ("Unknown symbol 'XYZ'").
+- `instructions` on the server must state: PEG is `trailing P/E ÷ (multi-year EPS CAGR × 100)`; what the five flags mean; that `TRAP_DEMOTED` means "passed the screen but recent earnings are rolling over"; that data is as old as the last scan (include the date in results); that this is a screen, not advice.
+- Mark read-only tools with the read-only annotation and `start_scan`/`stop_scan`/watchlist writes without it (**VERIFY** annotation names in FastMCP docs).
+- Not exposed, on purpose: wipe, reset, holdings add/delete, CSV export.
+
+### Gate
+
+- `pytest`: one test per tool using FastMCP's in-memory client (**VERIFY** in docs) against `seeded_db`: happy path and one validation failure.
+- Dashboard still serves `/` and all `/api/*` exactly as after Phase 1.
+- **NEEDS HUMAN:** in Claude Desktop (config from Phase 0, pointed at the dev machine with a seeded DB): "What are my buy candidates?", "Why is <trap ticker> demoted?", "Add <ticker> to my watchlist" all work.
+
+### Notes from implementation
+_(empty)_
+
+---
+
+## Phase 3 — MCP App
+
+**Goal:** `screen_stocks` and `get_stock` render an interactive view inside Claude Desktop. Decide whether UI SDK is good enough to carry into Phase 4.
+**Do not touch:** `static/`, `templates/`, Python scan code.
+
+### 3.1 Workspace
+
+```
+ui/
+  package.json            scripts: typecheck, build:app, build:web (stub until Phase 4), build
+  tsconfig.json  vite.config.ts
+  mcp-app.html
+  src/shared/   tokens.css  format.ts  types.ts  FlagBadge.tsx  StockTable.tsx  StockDetail.tsx
+  src/mcp-app/  main.tsx  App.tsx  useMcpApp.ts
+  dist/mcp-app.html       built, committed
+```
+
+- Pin exact versions (no `^`) to the set proven in Phase 0.
+- `.gitignore`: add `ui/node_modules/`.
+- `tokens.css`: copy the `:root` custom properties from `templates/index.html` (do not delete them there yet). **No web fonts** in the App — the sandbox blocks external loads. Use `system-ui` / `ui-monospace` stacks.
+- `format.ts`: one home for number formatting (ratio, signed percent, market cap `$1.2B`, volume). Port the logic from `static/views.jsx` / `static/app.jsx`; do not invent new formats.
+- `types.ts`: `Stock` type mirroring `core/serialize.stock_dict`. A pytest test asserts the Python key set equals a JSON list of keys checked into `ui/src/shared/stock-keys.json`, so the two cannot drift silently.
+
+### 3.2 App behaviour
+
+One resource, `ui://screener/app.html`, two views chosen by which tool result arrives:
+
+- **List view** (`screen_stocks`):
+  - sortable table: symbol, name, flag badge, PEG, P/E, EPS CAGR, EPS YoY, revenue growth, market cap, % from 52-week high;
+  - flag filter (UI SDK Segmented Control) and paging (UI SDK Pagination) — both re-call `screen_stocks` through `callServerTool`;
+  - scan date shown in the header; an obvious empty state ("No scan data yet").
+- **Detail** (`get_stock`, or clicking a row → UI SDK Drawer, calling `get_stock`):
+  - the same grouped sections as today's drawer (Valuation / Growth / Quality / Risk / Meta), trap banner when demoted, flag notes;
+  - EPS history as a small inline-SVG bar chart (no chart library);
+  - UI SDK Tooltip on each metric label with a one-line meaning;
+  - **Add to / remove from watchlist** button → tool call → UI SDK Toast;
+  - **Ask Claude about this stock** → `updateModelContext` with a compact summary of the selected stock, then `sendMessage` with a short prompt (**VERIFY** both signatures in the ext-apps docs; if the host declines `sendMessage`, fall back to context update + a hint in the UI).
+- Follow the host theme: read `getHostContext()` on connect and listen for `hostcontextchanged`; provide light values for the tokens.
+- Handle: loading, tool error, stale selection after paging. Register all listeners before `connect()`.
+
+Server side: add `app=AppConfig(resource_uri="ui://screener/app.html")` to `screen_stocks` and `get_stock`; add the `@mcp.resource` that reads `ui/dist/mcp-app.html` (read per request, so a rebuild does not need a restart). If the file is missing, return a small HTML page saying "run `npm run build:app` in `ui/`".
+
+### Gate
+
+```
+cd ui; npm run typecheck; npm run build:app      # both clean; dist/mcp-app.html is one file, no external URLs
+venv/Scripts/python.exe -m pytest -q
+```
+
+`grep -E "https?://" ui/dist/mcp-app.html` should show no script/style/font loads (namespace URIs inside SVG are fine).
+
+**NEEDS HUMAN** in Claude Desktop, seeded DB: list renders; filter and paging work; row click opens the drawer; watchlist button round-trips; "Ask Claude" produces a reply that clearly used the selected stock; light and dark both readable.
+
+### UI SDK go/no-go (write the verdict here)
+
+Answer, with specifics: Did every component used work in the iframe? Any accessibility or focus bugs? How much styling work per component? Did a beta API differ from its docs?
+- **Go** → Phase 4 as written.
+- **No-go** → Phase 4 still happens (Vite + React 19 fix B11/B12 regardless) but keeps hand-rolled modals/drawer; the App keeps whatever works. Owner decides.
+
+### Notes from implementation
+_(empty)_
+
+---
+
+## Phase 4 — Dashboard migration
+
+**Goal:** the web dashboard is built by Vite from `ui/src/web/`, uses the shared components, and uses UI SDK for its interactive parts. Feature parity with today, nothing more.
+**Do not touch:** Python scan code, MCP tools.
+
+Port **one view per commit**, in this order, keeping the old frontend working at `/` until the last step (serve the new build at `/next` meanwhile):
+
+1. Shell: nav, clock, search box, `api.ts`.
+2. Market Scan (+ ScanStrip).
+3. Browse All (server-side paging and flag filter).
+4. Watchlist (+ add modal).
+5. Holdings (+ add modal, HoldingsStrip, refresh button).
+6. Scan Status (start/stop, progress, log, reset, wipe).
+7. Detail drawer.
+8. Switch `/` to the new build; delete `static/*.jsx`, `templates/index.html`, and the `/next` route.
+
+Mapping to UI SDK (only if Phase 3 said go):
+
+| Today | Becomes |
+|---|---|
+| `Drawer` | UI SDK Drawer wrapping shared `StockDetail` |
+| `AddWatchModal`, `AddHoldingModal` | Dialog + Field / Number Input |
+| Two-click confirm in `WipeScanCard`, `ResetScanCard` | Alert Dialog |
+| Flag filter chips in Browse | Segmented Control |
+| Browse pager | Pagination |
+| Scan progress bar | Progress |
+| Silent success/failure of POSTs | Toast |
+| Nav | stays plain buttons/links |
+| Tables | shared `StockTable` (hand-rolled) |
+
+Other requirements:
+
+- `api.ts` is the only place that calls `fetch`. It sends `X-Screener: 1` on every non-GET; Flask rejects non-GET `/api/*` requests without it (B11 — a custom header forces a CORS preflight, which the server never grants).
+- Polling keeps today's behaviour: status every 3 s while a scan is live, refreshing the visible view.
+- Fonts: self-host IBM Plex via the build (no Google Fonts link) so the page renders offline (B12). This needs `@fontsource/ibm-plex-sans` and `@fontsource/ibm-plex-mono` — **not yet approved; ask the owner**, or fall back to system fonts.
+- Flask serves `ui/dist/web/index.html` at `/` and its assets; remove the Jinja template.
+- Bake `TWEAK_DEFAULTS` values in as constants; drop the tweaks panel.
+
+### Gate
+
+```
+cd ui; npm run typecheck; npm run build
+venv/Scripts/python.exe -m pytest -q
+```
+
+Plus a written parity checklist in the hand-off: every `fetch(` call site that existed in `static/app.jsx` before the port, and where its replacement lives. **NEEDS HUMAN:** click through all views on a seeded DB; then deploy to the server and check against real data.
+
+### Notes from implementation
+_(empty)_
+
+---
+
+## Phase 5 — Hygiene
+
+Small, separate commits. Ask before deleting anything not on this list.
+
+- Delete `UI Example/` (design prototype; superseded).
+- Delete `explore_tickers.py`, `explore_yfinance.py`, `check_scan.py` (scratch scripts; `batch_runner.py --status` covers the last).
+- Delete root `nasdaqlisted.txt` and `otherlisted.txt` (`ticker_fetcher.py` reads and writes the copies under `data/`).
+- Commit the pending deletion of `StockScreener_SPEC.md`.
+- Remove `FULL_SCAN_DAY` and `HOLDINGS_SCAN_DAY` from `config.py` (no Python file reads them).
+- Add a short `README.md`: what it is, how to start it, how to connect Claude Desktop, how to build the UI, how to run tests.
+
+---
+
+## Deferred (carried over from `screener-v2-spec.md`)
+
+Done from that spec: the trap veto (`TRAP_DEMOTED`) and the four cheap quality columns. Not done:
+
+- **`eps_revision_30d`** — analysts' `+1y` estimate now vs 30 days ago (`ticker.eps_trend`; fallback `ticker.eps_revisions` up-minus-down). The strongest remaining trap confirmer. Costs one extra request per ticker, so run it only on names that cleared Stage 1.
+- **News + AI bull/bear summary.** After Phase 3 this probably needs **no code**: selecting a stock in the MCP App and asking Claude gets a researched answer with current news. Revisit only if that proves insufficient.
+- **ROIC, interest coverage** — skipped; ROA and D/E are the proxy.
+- **Backtest of `BUY_CANDIDATE` vs `TRAP_DEMOTED`.** Both cohorts are being kept. Still missing: a price snapshot per flagged ticker per scan, so forward returns can be computed later. Cheap to add (one column, `info['currentPrice']` is already fetched) — a good first task after Phase 5.
+- **Unattended scheduling** — `AUTO_SCAN_IF_OVERDUE` exists and is off until the server has proven stable.
+- A rule worth keeping from the old spec: *every stored metric must be able to change a routing decision or it does not get a column.*
+
+---
+
+## Kick-off prompt for each session
+
+> Read `PLAN.md` fully. Implement **Phase N only**. Follow "How to use this file". Before writing code that uses FastMCP, ext-apps or UI SDK, read the docs for the installed version. Stop at the gate, run it, and report exactly what you ran and what it printed. Then update the Status table and the phase's "Notes from implementation".
