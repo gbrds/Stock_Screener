@@ -29,7 +29,7 @@ Three goals, in the order they get built:
 
 | Phase | What | Size | Done |
 |---|---|---|---|
-| 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ☐ |
+| 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ◐ gate 1–2 done 2026-11-17; **3–6 need the owner in Claude Desktop** |
 | 1 | Backend foundation: tests, service layer, bug fixes | L | ☑ (2026-11-17) |
 | 2 | MCP server (text tools), mounted at `/mcp` | M | ☐ |
 | 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☐ |
@@ -178,7 +178,53 @@ Build the smallest possible thing in a `spike/` folder:
 **If 4 fails** (Apps do not render through mcp-remote): stop. Report to the owner with the options — (a) Claude Desktop custom connector through a tunnel, as in the official guide; (b) keep MCP text-only. Phases 1–2 are unaffected either way.
 
 ### Notes from implementation
-_(empty)_
+
+**2026-11-17, Claude Sonnet 5.5. Spike code is on branch `spike/mcp-app` (commit `1316a12`, never merge). Automated gate items 1–2 are done; items 3–6 are NEEDS HUMAN and not yet run, so the "does it render in Claude Desktop" question is still open.**
+
+Proven by running (against the LAN IP `<server-ip>`, not just localhost):
+
+- **Working server layout.** `Mount("/mcp", http_app(path="/"))` does **not** serve `/mcp`: it answers only `/mcp/`, and bare `/mcp` falls through to the Flask mount and returns **404** (not a redirect). What works, and is what Phase 2 should use:
+  ```python
+  mcp_app = mcp.http_app(path="/mcp")
+  app = Starlette(routes=[*mcp_app.routes, Mount("/", app=WSGIMiddleware(flask_app))],
+                  lifespan=mcp_app.lifespan)
+  uvicorn.run(app, host="0.0.0.0", port=5000)
+  ```
+  **URL is exactly `http://<ip>:5000/mcp` (no trailing slash).** With this layout `/mcp/` returns 404 from Flask, so use the bare form everywhere. `GET /` still returns the Flask page.
+- **Host header:** a LAN-IP `Host` is accepted with no setting. FastMCP 4.2.0 `http_app(host_origin_protection=...)` defaults to off (`False`); if Phase 2 turns it on, `allowed_hosts` must list the server's IP.
+- **MCP App wiring (FastMCP 4.2.0):** `@mcp.tool(app=AppConfig(resource_uri="ui://spike/app.html"))` + `@mcp.resource("ui://spike/app.html")` returning a `str`. `tools/list` shows `_meta: {"ui": {"resourceUri": "ui://spike/app.html"}}`; `resources/read` returns mime `text/html;profile=mcp-app` (set automatically). The Apps API from the docs is unchanged in 4.x. `AppConfig` fields: `resource_uri, visibility, csp, permissions, domain, prefers_border`.
+- **Structured + text results:** `from fastmcp.tools import ToolResult; ToolResult(content="text", structured_content={...})` works; the wire result has both `content` and `structuredContent`.
+- **mcp-remote 0.16.6 via stdio** (driven as `cmd /c npx -y mcp-remote@0.16.6 http://<server-ip>:5000/mcp --allow-http`): `initialize`, `tools/list` (with `_meta.ui`) and `tools/call` (with `structuredContent`) all pass through. **`--allow-http` is required for a non-localhost `http://` URL**; without it mcp-remote exits immediately with `Non-HTTPS URLs are only allowed for localhost or when --allow-http flag is provided`.
+- **UI build:** Vite 8.3.8 + `vite-plugin-singlefile` gives one `index.html` (666 kB, 186 kB gzip). `tsc --noEmit` clean. No script/style/font loads; the only `http(s)://` strings are SVG/MathML namespace URIs and library error-message text.
+
+Pinned versions used (all installed and working at the levels above):
+
+| Python (spike venv, on top of `requirements.txt`) | Node (`spike/ui`, exact pins) |
+|---|---|
+| `fastmcp==4.2.0`, `a2wsgi==1.10.10` (pulled in: `uvicorn 0.54.0`, `starlette 1.10.0`, `mcp 2.3.0`, `pydantic 2.14.3`, `anyio 4.16.0`, `sse-starlette 3.7.0`, `websockets 17.4`) | `@modelcontextprotocol/ext-apps 2.0.4`, `@ui-sdk/react 0.1.0-beta.6`, `@ui-sdk/core 0.1.0-beta.6`, `react`/`react-dom 19.3.1`, `@types/react`/`react-dom 19.3.0`, `typescript 7.0.2`, `vite 8.3.8`, `@vitejs/plugin-react 6.3.0`, `vite-plugin-singlefile 2.3.4`; `mcp-remote 0.16.6` |
+
+Deviations / things to know:
+
+- **`@ui-sdk/react` moved on since the plan:** the `latest` dist-tag is `0.1.0-beta.6` (a `beta` tag points at `0.1.0-beta.7`); the plan's table said `beta.3`. I pinned beta.6 for both react and core. Phase 3 must re-read the docs shipped in `node_modules/@ui-sdk/*/docs` (they are version-matched) rather than rely on any earlier recollection.
+- **TypeScript 7 needs a CSS declaration:** `import "@ui-sdk/core/web.css"` fails `tsc` with TS2882 until `src/vite-env.d.ts` contains `/// <reference types="vite/client" />`.
+- **`websockets` goes 16.0 → 17.4** in an environment with `fastmcp` installed (it is a transitive dep of `yfinance`, not pinned in `requirements.txt`). The spike venv was built from `requirements.txt` + `fastmcp` + `a2wsgi` only and the Flask and FastMCP parts ran; **yfinance itself was not exercised with websockets 17**. Phase 2 should run one real scan or `yfinance` import smoke test after `pip install`.
+- **The ext-apps build guide's example uses the deprecated `app.ontoolresult = …` setter.** The installed 2.0.4 typings mark all `on*` setters `@deprecated` in favour of `addEventListener("toolinput" | "toolresult" | "toolcancelled" | "hostcontextchanged", …)`, which the spike uses, registered before `connect()`.
+- **UI SDK in the spike:** `Drawer` + `DrawerTrigger/Backdrop/Content/Title/Description/Close` from `@ui-sdk/react/drawer`, styled by `@ui-sdk/core/web.css` (inlined into the single file). It type-checks and builds; **whether it works inside Claude Desktop's sandboxed iframe is gate item 5, still open.**
+- Not downloaded or run: the `ext-apps` repo's `basic-host` test harness (I did not clone and execute third-party code unasked). It would be a way to test the iframe without Claude Desktop if item 4 fails.
+
+**Remaining NEEDS HUMAN steps (gate 3–6)** — the spike server was left running on `0.0.0.0:5000` for this. From a fresh clone: `git checkout spike/mcp-app`, then `cd spike/ui && npm install && npm run build`, then `spike/venv/Scripts/python.exe spike/server.py` (venv: `python -m venv spike/venv && spike/venv/Scripts/python.exe -m pip install -r requirements.txt fastmcp==4.2.0 a2wsgi==1.10.10`).
+
+Claude Desktop config (Settings → Developer → Edit Config; this install is the Store/MSIX build, so don't hunt for `%APPDATA%\Claude`). On Windows use `cmd /c` so `npx.cmd` resolves:
+
+```json
+{ "mcpServers": { "screener-spike": {
+    "command": "cmd",
+    "args": ["/c", "npx", "-y", "mcp-remote@0.16.6", "http://<server-ip>:5000/mcp", "--allow-http"] } } }
+```
+
+Then fully quit and restart Claude Desktop and check, in a new chat: (3) the `hello` tool is listed; (4) "Use the hello tool with name Alice" renders the panel inline (it should say `host connection: connected`, show the text result and `structuredContent`); (5) "Call hello again" increments the call number, "Open drawer" opens, Tab stays inside, Escape closes, focus returns to the trigger; (6) press "Tell Claude", then ask "What did the app just tell you? What is the secret word?" (expect `pineapple-42`). Also ask "What exactly did the hello tool return? Quote any structured data" — if the model quotes `STRUCTURED-MARKER-7731`, it sees `structuredContent`; if only the text, it doesn't. Note light/dark theme.
+
+Result of 3–6: _(owner to report; then tick Phase 0 and add the `structuredContent` answer here)_
 
 ---
 
