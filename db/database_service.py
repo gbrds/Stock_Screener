@@ -143,13 +143,7 @@ class DatabaseService:
                 f.fcf_conversion, f.net_debt_ebitda, f.return_on_assets, f.pct_from_52w_high,
                 f.trap_flag, f.trap_reason
             FROM tickers t
-            JOIN financials f ON f.ticker_id = t.id
-            JOIN (
-                SELECT ticker_id, MAX(scan_date) AS max_date
-                FROM financials
-                GROUP BY ticker_id
-            ) latest ON f.ticker_id = latest.ticker_id
-                    AND f.scan_date  = latest.max_date
+            JOIN latest_financials f ON f.ticker_id = t.id
             ORDER BY t.ticker
         """
         with self._conn() as conn:
@@ -295,12 +289,7 @@ class DatabaseService:
                 fl.flag
             FROM watchlist w
             LEFT JOIN tickers t ON t.ticker = w.ticker
-            LEFT JOIN (
-                SELECT ticker_id, MAX(scan_date) AS max_date
-                FROM financials GROUP BY ticker_id
-            ) latest ON latest.ticker_id = t.id
-            LEFT JOIN financials f ON f.ticker_id = t.id
-                                   AND f.scan_date = latest.max_date
+            LEFT JOIN latest_financials f ON f.ticker_id = t.id
             LEFT JOIN flags fl ON fl.ticker_id = t.id
             ORDER BY w.added_date DESC
         """
@@ -352,14 +341,10 @@ class DatabaseService:
                 f.debt_equity, f.free_cash_flow, f.market_cap, f.avg_volume,
                 f.gross_margins, f.operating_margins, f.return_on_equity,
                 f.fcf_conversion, f.net_debt_ebitda, f.return_on_assets, f.pct_from_52w_high,
-                f.trap_flag, f.trap_reason,
+                f.trap_flag, f.trap_reason, f.eps_history,
                 fl.flag, fl.notes, fl.flag_date
             FROM tickers t
-            LEFT JOIN (
-                SELECT ticker_id, MAX(scan_date) AS max_date
-                FROM financials GROUP BY ticker_id
-            ) latest ON latest.ticker_id = t.id
-            LEFT JOIN financials f ON f.ticker_id = t.id AND f.scan_date = latest.max_date
+            LEFT JOIN latest_financials f ON f.ticker_id = t.id
             LEFT JOIN flags fl ON fl.ticker_id = t.id
             WHERE t.ticker = ?
         """
@@ -378,16 +363,11 @@ class DatabaseService:
                 f.debt_equity, f.free_cash_flow, f.market_cap, f.avg_volume,
                 f.gross_margins, f.operating_margins, f.return_on_equity,
                 f.fcf_conversion, f.net_debt_ebitda, f.return_on_assets, f.pct_from_52w_high,
-                f.trap_flag, f.trap_reason,
+                f.trap_flag, f.trap_reason, f.eps_history,
                 fl.flag, fl.notes, fl.flag_date
             FROM tickers t
             JOIN flags fl ON fl.ticker_id = t.id AND fl.flag = ?
-            JOIN financials f ON f.ticker_id = t.id
-            JOIN (
-                SELECT ticker_id, MAX(scan_date) AS max_date
-                FROM financials GROUP BY ticker_id
-            ) latest ON f.ticker_id = latest.ticker_id
-                    AND f.scan_date  = latest.max_date
+            JOIN latest_financials f ON f.ticker_id = t.id
             ORDER BY
                 CASE WHEN f.peg_ratio IS NULL THEN 1 ELSE 0 END,
                 f.peg_ratio ASC
@@ -406,12 +386,7 @@ class DatabaseService:
                 fl.flag
             FROM holdings h
             LEFT JOIN tickers t ON t.id = h.ticker_id
-            LEFT JOIN (
-                SELECT ticker_id, MAX(scan_date) AS max_date
-                FROM financials GROUP BY ticker_id
-            ) latest ON latest.ticker_id = h.ticker_id
-            LEFT JOIN financials f ON f.ticker_id = h.ticker_id
-                                   AND f.scan_date = latest.max_date
+            LEFT JOIN latest_financials f ON f.ticker_id = h.ticker_id
             LEFT JOIN flags fl ON fl.ticker_id = h.ticker_id
             ORDER BY h.ticker
         """
@@ -442,12 +417,7 @@ class DatabaseService:
                 f.debt_equity, f.market_cap, f.avg_volume,
                 fl.flag, fl.notes
             FROM tickers t
-            JOIN financials f ON f.ticker_id = t.id
-            JOIN (
-                SELECT ticker_id, MAX(scan_date) AS max_date
-                FROM financials GROUP BY ticker_id
-            ) latest ON f.ticker_id = latest.ticker_id
-                     AND f.scan_date = latest.max_date
+            JOIN latest_financials f ON f.ticker_id = t.id
             LEFT JOIN flags fl ON fl.ticker_id = t.id
             {where}
             ORDER BY
@@ -464,12 +434,7 @@ class DatabaseService:
         """Count of all matching tickers (for pagination total)."""
         sql = """
             SELECT COUNT(*) FROM tickers t
-            JOIN financials f ON f.ticker_id = t.id
-            JOIN (
-                SELECT ticker_id, MAX(scan_date) AS max_date
-                FROM financials GROUP BY ticker_id
-            ) latest ON f.ticker_id = latest.ticker_id
-                     AND f.scan_date = latest.max_date
+            JOIN latest_financials f ON f.ticker_id = t.id
             LEFT JOIN flags fl ON fl.ticker_id = t.id
             {where}
         """

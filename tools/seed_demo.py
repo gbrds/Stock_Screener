@@ -7,6 +7,7 @@ Refuses to run when SCREENER_DB_PATH is unset (so it can never touch data/screen
 or when the target DB already has tickers. tests/conftest.py reuses seed() for `seeded_db`.
 """
 
+import json
 import os
 import sys
 from datetime import date
@@ -34,6 +35,7 @@ _BASE = {
     "gross_margins": 0.45, "operating_margins": 0.20, "return_on_equity": 0.18,
     "fcf_conversion": 1.1, "net_debt_ebitda": 1.0, "return_on_assets": 0.09,
     "pct_from_52w_high": -0.08,
+    "eps_history": json.dumps([3.2, 2.62, 2.15, 1.76]),
 }
 
 # (ticker, company, exchange, sector, industry, financial overrides or None)
