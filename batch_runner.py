@@ -75,10 +75,11 @@ def run_scan(db: DatabaseService):
 
     total     = (already_done + len(tickers))
     processed = already_done
-    counts    = {"OK": 0, "SKIP": 0, "ERROR": 0}
+    counts    = {"OK": 0, "SKIP": 0, "FAIL": 0, "ERROR": 0}
 
     # ── Batch loop ────────────────────────────────────────────────────────────
     batch_size = config.BATCH_SIZE
+    failed     = []        # tickers whose fetch failed (maybe transient) — retried once below
     i = 0
 
     while i < len(tickers):
@@ -89,6 +90,8 @@ def run_scan(db: DatabaseService):
             counts[status] += 1
             processed += 1
             db.heartbeat(scan_id)
+            if status == "FAIL":
+                failed.append(row)
             log.info(
                 "[%d/%d]  %-10s  %s",
                 processed, total, row["ticker"], status,
@@ -113,6 +116,10 @@ def run_scan(db: DatabaseService):
             sleep = random.uniform(config.BATCH_SLEEP_MIN, config.BATCH_SLEEP_MAX)
             time.sleep(sleep)
 
+    # ── Retry pass for failed fetches ─────────────────────────────────────────
+    if failed:
+        _retry_failed(db, scan_id, failed, counts)
+
     # ── Finished ──────────────────────────────────────────────────────────────
     db.complete_scan(scan_id)
     log.info(
@@ -127,6 +134,31 @@ def run_scan(db: DatabaseService):
         log.error("Screener failed: %s", e)
 
 
+def _retry_failed(db: DatabaseService, scan_id: str, failed: list, counts: dict):
+    """One more attempt, with the same batching and sleep, for tickers whose fetch failed.
+    A stop request ends the retry pass early (the main pass is already fully processed)."""
+    log.info("Retrying %d ticker(s) whose fetch failed…", len(failed))
+    recovered = 0
+    batch_size = config.BATCH_SIZE
+
+    for i in range(0, len(failed), batch_size):
+        # Sleep before every retry batch, the first included: the failures are often rate limits.
+        time.sleep(random.uniform(config.BATCH_SLEEP_MIN, config.BATCH_SLEEP_MAX))
+        if db.is_stop_requested(scan_id):
+            log.info("Stop requested — skipping the remaining retries.")
+            break
+        for row in failed[i : i + batch_size]:
+            status = scan_ticker(row["ticker"], row["id"], db)
+            db.heartbeat(scan_id)
+            if status != "FAIL":
+                recovered += 1
+                counts["FAIL"] -= 1
+                counts[status] += 1
+            log.info("[retry]  %-10s  %s", row["ticker"], status)
+
+    log.info("Retry pass: recovered %d of %d.", recovered, len(failed))
+
+
 def run_holdings_scan(db: DatabaseService):
     """
     Refresh financials + flags for personal holdings only — the weekly cadence
@@ -139,7 +171,7 @@ def run_holdings_scan(db: DatabaseService):
         return
 
     log.info("Holdings scan — refreshing %d positions", len(holdings))
-    counts = {"OK": 0, "SKIP": 0, "ERROR": 0}
+    counts = {"OK": 0, "SKIP": 0, "FAIL": 0, "ERROR": 0}
 
     for idx, h in enumerate(holdings, 1):
         ticker_row = db.get_ticker_by_symbol(h["ticker"])
@@ -162,8 +194,8 @@ def run_holdings_scan(db: DatabaseService):
 
 def _log_counts(counts: dict):
     log.info(
-        "Results: OK=%d  SKIP=%d  ERROR=%d",
-        counts["OK"], counts["SKIP"], counts["ERROR"],
+        "Results: OK=%d  SKIP=%d  FAIL=%d  ERROR=%d",
+        counts["OK"], counts["SKIP"], counts["FAIL"], counts["ERROR"],
     )
 
 

@@ -122,22 +122,25 @@ class DatabaseService:
 
     def insert_financials(self, ticker_id: int, data: dict) -> int:
         """
-        Insert a financials row. data keys must match column names.
-        Returns the new row id.
+        Upsert a financials row keyed on (ticker_id, scan_date): a rescan on the same day
+        refreshes the stored numbers instead of being ignored. data keys must match column
+        names. Returns the row id (new or existing).
         """
-        data["ticker_id"] = ticker_id
-        cols = ", ".join(data.keys())
-        placeholders = ", ".join(f":{k}" for k in data.keys())
+        row = {**data, "ticker_id": ticker_id}
+        cols = ", ".join(row)
+        placeholders = ", ".join(f":{k}" for k in row)
+        updates = ", ".join(f"{k} = excluded.{k}" for k in row if k not in ("ticker_id", "scan_date"))
         sql = f"""
-            INSERT OR IGNORE INTO financials ({cols})
+            INSERT INTO financials ({cols})
             VALUES ({placeholders})
+            ON CONFLICT(ticker_id, scan_date) DO UPDATE SET {updates}
         """
         with self._conn() as conn:
-            cur = conn.execute(sql, data)
-            # rowcount is the reliable "did it insert?" signal — lastrowid after an
-            # ignored insert is not guaranteed to be 0. Return 0 when the row was a
-            # UNIQUE(ticker_id, scan_date) conflict (already scanned today).
-            return cur.lastrowid if cur.rowcount > 0 else 0
+            conn.execute(sql, row)
+            return conn.execute(
+                "SELECT id FROM financials WHERE ticker_id = ? AND scan_date = ?",
+                (ticker_id, row["scan_date"]),
+            ).fetchone()[0]
 
     def get_latest_financials(self, ticker_id: int) -> sqlite3.Row | None:
         with self._conn() as conn:
@@ -186,6 +189,10 @@ class DatabaseService:
         """
         with self._conn() as conn:
             conn.execute(sql, (ticker_id, flag, today, notes))
+
+    def get_flag(self, ticker_id: int) -> sqlite3.Row | None:
+        with self._conn() as conn:
+            return conn.execute("SELECT * FROM flags WHERE ticker_id = ?", (ticker_id,)).fetchone()
 
     def get_flags_by_type(self, flag: str) -> list[sqlite3.Row]:
         with self._conn() as conn:
