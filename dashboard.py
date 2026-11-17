@@ -1,14 +1,12 @@
 import csv
 import io
 import os
-import subprocess
-import sys
 from datetime import datetime, timezone
 
 from flask import Flask, Response, jsonify, render_template, request
 
 import config
-from core import services
+from core import scan_control, services
 from core.runtime import get_db
 from core.services import NotFoundError, ValidationError
 
@@ -111,108 +109,54 @@ def api_log():
     return jsonify(services.scan_log())
 
 
-# ── Scan control (moves to core/scan_control.py in step 1.4) ─────────────────
+# ── Scan control ──────────────────────────────────────────────────────────────
+
+def _control_response(result: dict):
+    """ok -> 200; refusal -> 409 with `reason` (and `error`, which the old frontend reads)."""
+    if result.get("ok"):
+        return jsonify(result)
+    return jsonify({**result, "error": result["reason"]}), 409
+
 
 @app.route("/api/status")
 def api_status():
-    db = get_db()
-    active = db.get_active_scan()
-    if not active:
-        history = db.get_scan_history()
-        last = dict(history[0]) if history else None
-        return jsonify({"active": False, "last": last})
-
-    total     = active["total_tickers"] or 0
-    processed = active["processed_tickers"] or 0
-    pct       = round(100 * processed / total, 1) if total else 0
-
-    cur = None
-    if active["last_ticker_id"]:
-        row = db.get_ticker_by_id(active["last_ticker_id"])
-        cur = row["ticker"] if row else None
-
-    return jsonify({
-        "active":         True,
-        "scan_id":        active["scan_id"],
-        "status":         active["status"],
-        "processed":      processed,
-        "total":          total,
-        "pct":            pct,
-        "stop_requested": bool(active["stop_requested"]),
-        "started_at":     active["started_at"],
-        "paused_at":      active["paused_at"],
-        "cur":            cur,
-    })
-
-
-@app.route("/api/stop", methods=["POST"])
-def api_stop():
-    db = get_db()
-    active = db.get_active_scan()
-    if not active:
-        # batch_runner may not have written DB state yet — check recent history
-        history = db.get_scan_history()
-        if history and dict(history[0])["status"] == "running":
-            active = history[0]
-    if not active:
-        return jsonify({"error": "No running scan found"}), 400
-    db.request_stop(active["scan_id"])
-    return jsonify({"ok": True, "scan_id": active["scan_id"]})
-
-
-def _spawn_batch_runner(*extra_args):
-    subprocess.Popen(
-        [sys.executable, str(config.BASE_DIR / "batch_runner.py"), *extra_args],
-        creationflags=subprocess.CREATE_NEW_CONSOLE,
-        cwd=str(config.BASE_DIR),
-    )
+    return jsonify(scan_control.status())
 
 
 @app.route("/api/start", methods=["POST"])
 def api_start():
-    db = get_db()
-    # A leftover 'running' row is a ghost (killed cmd window) — convert it to
-    # 'paused' so batch_runner resumes from where it stopped instead of being
-    # silently rejected. No data is lost.
-    db.mark_running_as_paused()
-    _spawn_batch_runner()
-    return jsonify({"ok": True})
+    return _control_response(scan_control.start())
+
+
+@app.route("/api/stop", methods=["POST"])
+def api_stop():
+    return _control_response(scan_control.stop())
 
 
 @app.route("/api/scan-holdings", methods=["POST"])
 def api_scan_holdings():
-    db = get_db()
-    active = db.get_active_scan()
-    if active and active["status"] == "running":
-        return jsonify({"error": "A full scan is running — try again after it finishes"}), 400
-    _spawn_batch_runner("--holdings")
-    return jsonify({"ok": True})
+    return _control_response(scan_control.start_holdings())
 
 
 @app.route("/api/reset-scan", methods=["POST"])
 def api_reset_scan():
-    db = get_db()
-    db.force_complete_active_scan()
-    return jsonify({"ok": True})
+    return _control_response(scan_control.reset())
 
 
 @app.route("/api/wipe", methods=["POST"])
 def api_wipe():
-    db = get_db()
-    active = db.get_active_scan()
-    if active and active["status"] == "running":
-        return jsonify({"error": "Cannot wipe while a scan is running"}), 400
-    db.wipe_scan_data()
-    return jsonify({"ok": True})
+    return _control_response(scan_control.wipe())
 
 
 def _boot_recovery():
     """
     Self-heal on startup so the server 'just works' after a reboot or crash:
-      - convert any ghost 'running' scan to 'paused'
+      - mark a ghost 'running' scan (runner no longer alive) as paused
       - resume a paused scan (AUTO_RESUME_ON_BOOT)
       - optionally kick off a full scan if the last one is overdue
         (AUTO_SCAN_IF_OVERDUE — off by default until the server is proven 24/7)
+
+    A scan whose runner is still alive (it outlives a dashboard restart) is left alone.
 
     Guarded against Flask's reloader double-spawn via WERKZEUG_RUN_MAIN, though
     the app runs with reloader disabled anyway.
@@ -220,21 +164,24 @@ def _boot_recovery():
     if os.environ.get("WERKZEUG_RUN_MAIN") == "false":
         return
 
-    db = get_db()
-    ghosts = db.mark_running_as_paused()
-    if ghosts:
-        print(f"Boot recovery: marked {ghosts} ghost scan(s) as paused.")
+    state = scan_control.status()
 
-    active = db.get_active_scan()
-
-    if config.AUTO_RESUME_ON_BOOT and active and active["status"] == "paused":
-        print(f"Boot recovery: resuming paused scan {active['scan_id']}.")
-        _spawn_batch_runner()
+    if state["active"] and state["live"]:
+        print(f"Boot recovery: scan {state['scan_id']} is still running.")
         return
 
-    if config.AUTO_SCAN_IF_OVERDUE and not active:
-        history = db.get_scan_history()
-        last = history[0] if history else None
+    if state["active"] and state["status"] == "paused":
+        # A ghost 'running' row reports as paused; stop() writes that down so the DB agrees.
+        if get_db().get_active_scan()["status"] == "running":
+            scan_control.stop()
+            print(f"Boot recovery: scan {state['scan_id']} had no live runner; marked paused.")
+        if config.AUTO_RESUME_ON_BOOT:
+            print(f"Boot recovery: resuming paused scan {state['scan_id']}.")
+            scan_control.start()
+        return
+
+    if config.AUTO_SCAN_IF_OVERDUE and not state["active"]:
+        last = state["last"]
         overdue = True
         if last and last["completed_at"]:
             try:
@@ -244,7 +191,7 @@ def _boot_recovery():
                 overdue = True
         if overdue:
             print("Boot recovery: last full scan is overdue — starting a new one.")
-            _spawn_batch_runner()
+            scan_control.start()
 
 
 if __name__ == "__main__":

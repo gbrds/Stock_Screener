@@ -20,6 +20,18 @@ BROWSE_SORTS = {
 }
 
 
+def scan_is_live(scan, timeout_s: float, now: datetime | None = None) -> bool:
+    """A scan is live when it is 'running' AND its heartbeat is fresher than timeout_s.
+    A 'running' row with no or old heartbeat is a ghost left by a dead runner."""
+    if scan is None or scan["status"] != schema.SCAN_RUNNING or not scan["heartbeat_at"]:
+        return False
+    try:
+        beat = datetime.fromisoformat(scan["heartbeat_at"])
+    except ValueError:
+        return False
+    return ((now or datetime.now(timezone.utc)) - beat).total_seconds() < timeout_s
+
+
 class DatabaseService:
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
@@ -183,16 +195,6 @@ class DatabaseService:
 
     # ── Scan state ───────────────────────────────────────────────────────────
 
-    def create_scan(self, scan_id: str, total_tickers: int) -> int:
-        now = datetime.now(timezone.utc).isoformat()
-        sql = """
-            INSERT INTO scan_state (scan_id, status, total_tickers, started_at)
-            VALUES (?, ?, ?, ?)
-        """
-        with self._conn() as conn:
-            cur = conn.execute(sql, (scan_id, schema.SCAN_RUNNING, total_tickers, now))
-            return cur.lastrowid
-
     def get_active_scan(self) -> sqlite3.Row | None:
         with self._conn() as conn:
             return conn.execute(
@@ -235,22 +237,55 @@ class DatabaseService:
                 (schema.SCAN_COMPLETE, now, scan_id),
             )
 
-    def mark_running_as_paused(self) -> int:
+    def claim_scan(self, new_scan_id: str, timeout_s: float) -> dict:
         """
-        Flip any scan stuck in 'running' to 'paused' so it can be resumed.
+        Atomically decide what a starting runner should do, inside one BEGIN IMMEDIATE
+        transaction so two runners racing here cannot both proceed.
 
-        A 'running' row with no live process is a ghost — left behind when the
-        batch_runner window is killed. There is never a legitimately-running scan
-        at dashboard boot or when the user presses Start, so treating 'running' as
-        a resumable 'paused' is safe and loses no progress. Returns rows changed.
+          live scan exists            -> {"outcome": "live"}      change nothing; caller exits
+          paused, or running but stale -> {"outcome": "resumed"}   flip to running, clear the
+                                                                   stop flag, beat, resume position
+          nothing active              -> {"outcome": "started"}   new scan row, beating
         """
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc)
+        stamp = now.isoformat()
         with self._conn() as conn:
-            cur = conn.execute(
-                "UPDATE scan_state SET status = ?, paused_at = ?, stop_requested = 0 WHERE status = 'running'",
-                (schema.SCAN_PAUSED, now),
+            conn.execute("BEGIN IMMEDIATE")
+            active = conn.execute(
+                "SELECT * FROM scan_state WHERE status IN ('running', 'paused') "
+                "ORDER BY started_at DESC LIMIT 1"
+            ).fetchone()
+
+            if active and scan_is_live(active, timeout_s, now):
+                return {"outcome": "live", "scan_id": active["scan_id"]}
+
+            if active:
+                conn.execute(
+                    "UPDATE scan_state SET status = ?, stop_requested = 0, paused_at = NULL, "
+                    "heartbeat_at = ? WHERE scan_id = ?",
+                    (schema.SCAN_RUNNING, stamp, active["scan_id"]),
+                )
+                return {
+                    "outcome": "resumed",
+                    "scan_id": active["scan_id"],
+                    "resume_from": active["last_ticker_id"] or 0,
+                    "already_done": active["processed_tickers"] or 0,
+                }
+
+            total = conn.execute("SELECT COUNT(*) FROM tickers").fetchone()[0]
+            conn.execute(
+                "INSERT INTO scan_state (scan_id, status, total_tickers, started_at, heartbeat_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (new_scan_id, schema.SCAN_RUNNING, total, stamp, stamp),
             )
-            return cur.rowcount
+            return {"outcome": "started", "scan_id": new_scan_id, "resume_from": 0, "already_done": 0}
+
+    def heartbeat(self, scan_id: str):
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE scan_state SET heartbeat_at = ? WHERE scan_id = ?",
+                (datetime.now(timezone.utc).isoformat(), scan_id),
+            )
 
     def force_complete_active_scan(self):
         """Mark any stuck running/paused scan as completed without touching scan data."""

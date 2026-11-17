@@ -11,6 +11,9 @@ DB_PATH = Path(os.environ.get("SCREENER_DB_PATH") or BASE_DIR / "data" / "screen
 BATCH_SIZE = 5
 BATCH_SLEEP_MIN = 12.0  # seconds between batches
 BATCH_SLEEP_MAX = 18.0
+# A 'running' scan whose heartbeat is older than this is treated as dead (killed window,
+# crash, reboot). The runner beats after every ticker; one ticker takes seconds.
+SCAN_HEARTBEAT_TIMEOUT_S = 180
 
 # --- Flagging thresholds ---
 PEG_MIN = 0.6

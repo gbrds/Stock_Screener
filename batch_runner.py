@@ -20,8 +20,8 @@ import time
 from datetime import datetime, timezone
 
 import config
+from core import scan_control
 from db import DatabaseService
-from db import schema
 from scanner import scan_ticker
 from screener import run_screener
 
@@ -48,32 +48,23 @@ def _setup_logging():
 def run_scan(db: DatabaseService):
     """Start a new scan or resume a paused one."""
 
-    # ── Resume or start ───────────────────────────────────────────────────────
-    active = db.get_active_scan()
+    # ── Claim: atomically resume, start, or discover another live runner ─────
+    claim = db.claim_scan(_scan_id(), config.SCAN_HEARTBEAT_TIMEOUT_S)
 
-    if active and active["status"] == schema.SCAN_PAUSED:
-        scan_id       = active["scan_id"]
-        resume_from   = active["last_ticker_id"] or 0
-        already_done  = active["processed_tickers"] or 0
+    if claim["outcome"] == "live":
+        log.warning("Scan %s is already running (live heartbeat) — exiting.", claim["scan_id"])
+        return
+
+    scan_id      = claim["scan_id"]
+    resume_from  = claim["resume_from"]
+    already_done = claim["already_done"]
+    if claim["outcome"] == "resumed":
         log.info(
             "Resuming scan %s from ticker id=%d (%d already processed)",
             scan_id, resume_from, already_done,
         )
     else:
-        if active and active["status"] == schema.SCAN_RUNNING:
-            log.warning(
-                "A scan is already marked as running (%s). "
-                "If the previous run crashed, delete or complete it first.",
-                active["scan_id"],
-            )
-            return
-
-        tickers     = db.get_tickers_from_position(0)
-        scan_id     = _scan_id()
-        resume_from = 0
-        already_done = 0
-        db.create_scan(scan_id, total_tickers=len(tickers))
-        log.info("Starting new scan %s — %d tickers", scan_id, len(tickers))
+        log.info("Starting new scan %s — %d tickers", scan_id, db.get_ticker_count())
 
     tickers = db.get_tickers_from_position(resume_from)
 
@@ -97,6 +88,7 @@ def run_scan(db: DatabaseService):
             status = scan_ticker(row["ticker"], row["id"], db)
             counts[status] += 1
             processed += 1
+            db.heartbeat(scan_id)
             log.info(
                 "[%d/%d]  %-10s  %s",
                 processed, total, row["ticker"], status,
@@ -175,16 +167,13 @@ def _log_counts(counts: dict):
     )
 
 
-def request_stop(db: DatabaseService):
-    active = db.get_active_scan()
-    if not active:
-        print("No active scan found.")
-        return
-    if active["status"] == schema.SCAN_PAUSED:
-        print(f"Scan {active['scan_id']} is already paused.")
-        return
-    db.request_stop(active["scan_id"])
-    print(f"Stop requested for scan {active['scan_id']}. Will stop after current batch.")
+def request_stop():
+    result = scan_control.stop()
+    if result["ok"]:
+        print(f"Stop requested for scan {result['scan_id']}. Will stop after current batch."
+              + (f" ({result['note']})" if result.get("note") else ""))
+    else:
+        print(f"Not stopping: {result['reason']}.")
 
 
 def show_status(db: DatabaseService):
@@ -226,7 +215,7 @@ if __name__ == "__main__":
     db.initialize()
 
     if args.stop:
-        request_stop(db)
+        request_stop()
     elif args.status:
         show_status(db)
     elif args.holdings:
