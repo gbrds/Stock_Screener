@@ -48,27 +48,37 @@ def _extract_fcf(cashflow_df) -> float | None:
     return _safe_float(series.iloc[0]) if not series.empty else None
 
 
-def _calc_eps_growth(eps_history: list[float]) -> tuple:
+def _calc_eps_growth(h: list[float | None]) -> tuple:
     """
-    eps_history: annual EPS values newest first.
-    Returns (yoy, cagr, avg). Any metric that can't be calculated is None.
-    Only positive EPS values are used — negative/zero base years break growth math.
+    h: annual EPS, newest first, None for a missing year (positions are years — a loss
+    year is NOT dropped, so growth is never computed across a gap as if it were adjacent).
+    Returns (yoy, cagr, avg); any metric that can't be calculated is None.
+
+      yoy  — (h0 - h1) / h1 when h1 > 0. A negative h0 gives a large negative yoy, which
+             is correct and feeds the trap veto.
+      cagr — needs h0 > 0. Uses the oldest positive year h[j] (j >= 1) and the real span
+             j:  (h0 / h[j]) ** (1/j) - 1.
+      avg  — mean adjacent-year growth over pairs whose base year is > 0.
     """
-    valid = [e for e in eps_history if e and e > 0]
-    if len(valid) < 2:
-        return None, None, None
+    def positive(i):
+        return i < len(h) and h[i] is not None and h[i] > 0
 
-    newest, prev, oldest = valid[0], valid[1], valid[-1]
-    n = len(valid) - 1
+    yoy = None
+    if positive(1) and h[0] is not None:
+        yoy = (h[0] - h[1]) / h[1]
 
-    yoy  = (newest - prev) / abs(prev)
-    cagr = (newest / oldest) ** (1 / n) - 1 if oldest > 0 else None
-    yoy_rates = [
-        (valid[i] - valid[i + 1]) / abs(valid[i + 1])
-        for i in range(len(valid) - 1)
-        if valid[i + 1] != 0
+    cagr = None
+    if positive(0):
+        j = max((i for i in range(1, len(h)) if positive(i)), default=None)
+        if j is not None:
+            cagr = (h[0] / h[j]) ** (1 / j) - 1
+
+    rates = [
+        (h[i] - h[i + 1]) / h[i + 1]
+        for i in range(len(h) - 1)
+        if h[i] is not None and positive(i + 1)
     ]
-    avg = sum(yoy_rates) / len(yoy_rates) if yoy_rates else None
+    avg = sum(rates) / len(rates) if rates else None
 
     return yoy, cagr, avg
 
