@@ -8,6 +8,17 @@ from . import schema
 
 log = logging.getLogger(__name__)
 
+# Browse sort whitelist: public key -> (SQL expression, direction). Only these
+# strings ever reach ORDER BY; user text is looked up here, never interpolated.
+BROWSE_SORTS = {
+    "peg":       ("f.peg_ratio",          "ASC"),
+    "pe":        ("f.pe_ratio",           "ASC"),
+    "mcap":      ("f.market_cap",         "DESC"),
+    "eps_cagr":  ("f.eps_growth_cagr",    "DESC"),
+    "rev_yoy":   ("f.revenue_growth_yoy", "DESC"),
+    "from_high": ("f.pct_from_52w_high",  "DESC"),
+}
+
 
 class DatabaseService:
     def __init__(self, db_path: Path):
@@ -399,15 +410,21 @@ class DatabaseService:
             clauses.append("fl.flag = ?")
             params.append(flag)
         if q and q.strip():
-            like = f"%{q.strip()}%"
-            clauses.append("(t.ticker LIKE ? OR t.company_name LIKE ? OR t.sector LIKE ?)")
+            # '!' is the LIKE escape char so a literal % or _ in the search text matches itself.
+            escaped = q.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            like = f"%{escaped}%"
+            clauses.append(
+                "(t.ticker LIKE ? ESCAPE '!' OR t.company_name LIKE ? ESCAPE '!' OR t.sector LIKE ? ESCAPE '!')"
+            )
             params.extend([like, like, like])
         where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         return where, params
 
     def browse_tickers(self, flag: str | None = None, q: str | None = None,
-                       limit: int = 100, offset: int = 0) -> list[sqlite3.Row]:
-        """Paginated scanned tickers with latest financials + flag. Server-side filtered."""
+                       limit: int = 100, offset: int = 0, sort: str = "peg") -> list[sqlite3.Row]:
+        """Paginated scanned tickers with latest financials + flag. Server-side filtered.
+        `sort` must be a key of BROWSE_SORTS; NULLs always sort last."""
+        column, direction = BROWSE_SORTS[sort]
         base = """
             SELECT
                 t.id AS ticker_id, t.ticker, t.company_name, t.exchange, t.sector,
@@ -421,14 +438,16 @@ class DatabaseService:
             LEFT JOIN flags fl ON fl.ticker_id = t.id
             {where}
             ORDER BY
-                CASE WHEN f.peg_ratio IS NULL THEN 1 ELSE 0 END,
-                f.peg_ratio ASC
+                CASE WHEN {column} IS NULL THEN 1 ELSE 0 END,
+                {column} {direction},
+                t.ticker
             LIMIT ? OFFSET ?
         """
         where, params = self._browse_where(flag, q)
         params.extend([limit, offset])
+        sql = base.format(where=where, column=column, direction=direction)
         with self._conn() as conn:
-            return conn.execute(base.format(where=where), params).fetchall()
+            return conn.execute(sql, params).fetchall()
 
     def browse_ticker_count(self, flag: str | None = None, q: str | None = None) -> int:
         """Count of all matching tickers (for pagination total)."""
