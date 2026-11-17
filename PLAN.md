@@ -29,7 +29,7 @@ Three goals, in the order they get built:
 
 | Phase | What | Size | Done |
 |---|---|---|---|
-| 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ◐ gate 1–2 done 2026-11-17; **3–6 need the owner in Claude Desktop** |
+| 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ◐ gate 1–4 pass; **5 untested, 6 not working in the first try (see notes)** |
 | 1 | Backend foundation: tests, service layer, bug fixes | L | ☑ (2026-11-17) |
 | 2 | MCP server (text tools), mounted at `/mcp` | M | ☐ |
 | 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☐ |
@@ -224,7 +224,14 @@ Claude Desktop config (Settings → Developer → Edit Config; this install is t
 
 Then fully quit and restart Claude Desktop and check, in a new chat: (3) the `hello` tool is listed; (4) "Use the hello tool with name Alice" renders the panel inline (it should say `host connection: connected`, show the text result and `structuredContent`); (5) "Call hello again" increments the call number, "Open drawer" opens, Tab stays inside, Escape closes, focus returns to the trigger; (6) press "Tell Claude", then ask "What did the app just tell you? What is the secret word?" (expect `pineapple-42`). Also ask "What exactly did the hello tool return? Quote any structured data" — if the model quotes `STRUCTURED-MARKER-7731`, it sees `structuredContent`; if only the text, it doesn't. Note light/dark theme.
 
-Result of 3–6: _(owner to report; then tick Phase 0 and add the `structuredContent` answer here)_
+**Owner's first run in Claude Desktop (screenshot, 2026-11-17 ~08:10–08:11), via mcp-remote over the LAN IP:**
+
+- **3 ✅ / 4 ✅** `hello` was callable and the UI rendered inline in the chat as `screener-spike · hello`. The panel showed `host connection: connected · host theme: light`, the tool input `{"name":"Alice"}`, the initial result text, and the initial `structuredContent` (including `STRUCTURED-MARKER-7731`), so `toolinput` and `toolresult` events reach the app and `getHostContext()` works. **So MCP Apps do render in Claude Desktop through mcp-remote; the "if 4 fails" branch is not needed.**
+- `callServerTool` ✅: "Call hello again" returned a fresh result (call #7) with its `structuredContent` intact.
+- **`structuredContent` is delivered to the UI but, going by Claude's own answers, not to the model.** Asked to quote the tool result and any structured data, it quoted only `Hello Alice! (call #5 at 08:09:46)` and said there was no JSON or metadata. Consequence for Phase 2/3: anything the model must see has to be in the text `content`; `structuredContent` is UI-only (this rests on the model's self-report, from one run).
+- **5 ❓ untested:** the screenshot shows the "Open drawer" trigger styled by `web.css` but not the drawer open, and nothing about Tab / Escape / focus return. Still needed before the UI SDK go/no-go means anything.
+- **6 ❌ not working as tried:** the app logged `updateModelContext ok` four times (08:10:39 → 08:11:29), yet when asked "What did the app just tell you? What is the secret word?" Claude replied it only knew the greeting and there was no secret word. The host accepted the call without error but the context did not reach the model's answer. Not yet separated: (a) ordering/timing, since the docs say the host defers context until the next user message and only the last update is kept, and the screenshot does not show whether the last update preceded the question; (b) Claude Desktop accepts `updateModelContext` but does not forward it; (c) my panel's `text` content block is not the shape this host reads. Phase 3 plans "Ask Claude about this stock" via `updateModelContext` then `sendMessage`; **`sendMessage` has not been tested at all.** Until 6 is resolved, treat `updateModelContext` as unproven and plan on `sendMessage` (or a visible hint in the UI) as the way to get a stock into the conversation.
+
 
 ---
 
