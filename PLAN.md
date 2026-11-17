@@ -30,7 +30,7 @@ Three goals, in the order they get built:
 | Phase | What | Size | Done |
 |---|---|---|---|
 | 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ☐ |
-| 1 | Backend foundation: tests, service layer, bug fixes | L | ☐ |
+| 1 | Backend foundation: tests, service layer, bug fixes | L | ☑ (2026-11-17) |
 | 2 | MCP server (text tools), mounted at `/mcp` | M | ☐ |
 | 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☐ |
 | 4 | Web dashboard migration to Vite + React 19 + UI SDK | L | ☐ |
@@ -298,7 +298,37 @@ SCREENER_DB_PATH=<tmp> venv/Scripts/python.exe tools/seed_demo.py   # then start
 Then, against the seeded DB with the dashboard running: every `/api/*` GET the old frontend calls returns 200 with the keys it reads, and the page loads with no console errors. (Write `tools/seed_demo.py` in this phase; it reuses the `seeded_db` data and refuses to run when `SCREENER_DB_PATH` is unset.)
 
 ### Notes from implementation
-_(empty)_
+
+**Done 2026-11-17 by Claude Sonnet 5.5. Commits `0533608`, `df7bd49`, `7b8f153`, `1579f31`, `d20100c`, `6264181` (one per step 1.1–1.6). Gate run and passing; see the hand-off message for output. Not pushed.**
+
+What the next session must know:
+
+- **Server deploy:** no new runtime dependencies. `pytest` is dev-only (`requirements-dev.txt`). Migration 005 applies itself at startup; I ran it on a copy of the dev `data/screener.db` (5836 tickers, no financials) and it was fine. **The owner must run a fresh full scan on the server**: growth numbers (B5) and `eps_history` only change/appear when a ticker is rescanned.
+- **Layout now:** `core/runtime.py` (shared `get_db()`/`set_db()`; tests call `set_db`), `core/serialize.py` (`stock_dict`, `STOCK_KEYS`), `core/services.py` (use-cases + all validation, `ValidationError`/`NotFoundError`), `core/scan_control.py` (`status/start/stop/start_holdings/reset/wipe/is_live`). Phase 2 tools should call these only. Routes map `ValidationError`→400, `NotFoundError`→404, scan-control refusals→409 (`{"ok": false, "reason", "error"}`; `error` is there because the old frontend reads it).
+- **Tests:** `venv/Scripts/python.exe -m pytest -q` (147 tests, ~9 s). `tests/conftest.py` forces `SCREENER_DB_PATH` to a temp file at import, so nothing can reach the real DB; `seeded_db` copies a once-per-session seeded template (seeding per test took ~1 s on Windows). `pytest.ini` (added, not in the plan) sets `pythonpath = .` so `tools.seed_demo` imports.
+- **Seed data lives in `tools/seed_demo.py`** (`seed(db)`); `tests` reuse it. Run it with `SCREENER_DB_PATH=<fresh file>`; it refuses if the var is unset, points at `data/screener.db`, or the DB already has tickers. 12 tickers: 2 BUY, 2 TRAP_DEMOTED, 3 WATCHLIST, 3 PASS, 1 ERROR (ERRA), 1 never scanned (NEWA); one holding (AAAA), one watchlist entry (WCHA).
+- **`latest_financials` view uses `f.*`, which SQLite expands when the view is created.** Any future `ALTER TABLE financials ADD COLUMN` needs a migration that drops and recreates the view, or the column will be missing from it.
+
+Judgment calls where the plan was silent or I deviated (veto any of these):
+
+1. **Stale `running` is reported as `paused`** by `scan_control.status()` (with `live: false`), so the old UI shows Start instead of a frozen "running". The DB row still says `running` until `stop()` or a claim rewrites it.
+2. **Degraded fetch = FAILED, not UNUSABLE.** The plan says UNUSABLE includes "no market cap". I treat `info` with *neither* `quoteType` nor `marketCap` as FAILED (looks like a degraded/rate-limited response), otherwise B4 survives in a narrower form. `quoteType` present and not EQUITY, or `quoteType=EQUITY` with no market cap, is UNUSABLE as specified. A `t.financials` exception is also FAILED.
+3. **Sort directions** (plan only lists keys): `peg`, `pe` ascending; `mcap`, `eps_cagr`, `rev_yoy`, `from_high` descending; NULLs always last; ticker as tie-break.
+4. **`offset` negative → 400** (plan: "int ≥ 0"); the old route silently clamped. `limit` is clamped to 1–200 (old max was 500; the old frontend sends 100).
+5. **`watchlist_remove` only checks "non-empty string ≤ 64 chars"**, not the symbol regex or universe, so legacy entries that older versions accepted stay removable.
+6. **`reset-scan` now refuses while a scan is live** (it was unguarded before), per "guards use `live`".
+7. **Boot recovery leaves a live runner alone.** The runner is a separate console process and survives a dashboard restart; the old code paused it. If the whole machine reboots within 180 s of the last heartbeat, recovery sees it as live and does not auto-resume; after the timeout the UI shows paused and Start works.
+8. **Retry pass** sleeps before every retry batch (first included) and a stop request during it ends the retries and completes the scan (main pass was already fully processed). Retry list is in memory only.
+9. **LIKE search escapes `%` and `_`** (escape char `!`) so they match literally.
+10. `criteria()` returns thresholds only; flag meanings are for Phase 2's `instructions`. `watchlist_add` returns `{"ok", "symbol"}`; adding an existing entry stays a no-op (note is not updated).
+
+Things I did not verify:
+
+- The retry/claim/stop logic is tested with fake scanners and a fake `yf.Ticker`; **no real yfinance scan was run**, and `scan_control._spawn_runner` (`CREATE_NEW_CONSOLE` Popen) is mocked in tests. First real check is pressing Start on the server.
+- B5 risk to eyeball on real data: if yfinance returns a `NaN` for the *newest* year's Diluted EPS, `h[0]` is `None` and growth/PEG become `None` (old code dropped the NaN and used the next-newest year). Column order is assumed newest-first, as the old code assumed.
+- `batch_runner.py --status` still prints the raw DB status (a ghost shows `running`).
+
+Unrelated: a commit `1ef662e "Delete StockScreener_SPEC.md"` appeared on `master` during the session; I did not make it. It matches the pending deletion Phase 5 lists, so Phase 5 can skip that item.
 
 ---
 
