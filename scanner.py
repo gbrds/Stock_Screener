@@ -205,7 +205,7 @@ if __name__ == "__main__":
     db = DatabaseService(config.DB_PATH)
     db.initialize()
 
-    all_tickers = [r for r in db.get_all_tickers() if r['ticker'] != 'TEST']
+    all_tickers = db.get_all_tickers()
     sample      = all_tickers[:30]
 
     log.info("Testing scanner on %d tickers...\n", len(sample))

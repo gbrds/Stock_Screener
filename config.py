@@ -1,9 +1,11 @@
+import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).parent
 
 # --- Database ---
-DB_PATH = BASE_DIR / "data" / "screener.db"
+# SCREENER_DB_PATH lets tests and tools/seed_demo.py use a throwaway DB.
+DB_PATH = Path(os.environ.get("SCREENER_DB_PATH") or BASE_DIR / "data" / "screener.db")
 
 # --- Scanner ---
 BATCH_SIZE = 5
