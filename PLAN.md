@@ -29,7 +29,7 @@ Three goals, in the order they get built:
 
 | Phase | What | Size | Done |
 |---|---|---|---|
-| 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ◐ gate 1–5 pass; **6 fails (`updateModelContext` does not reach the model); `sendMessage` untested** |
+| 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ◐ gate 1–5 pass; **6 not met as written** (`updateModelContext` never reached the model); `sendMessage` works but only prefills the chat box. Owner to decide if that closes Phase 0 |
 | 1 | Backend foundation: tests, service layer, bug fixes | L | ☑ (2026-11-17) |
 | 2 | MCP server (text tools), mounted at `/mcp` | M | ☐ |
 | 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☐ |
@@ -212,7 +212,15 @@ Deviations / things to know:
 - **UI SDK in the spike:** `Drawer` + `DrawerTrigger/Backdrop/Content/Title/Description/Close` from `@ui-sdk/react/drawer`, styled by `@ui-sdk/core/web.css` (inlined into the single file). It type-checks and builds; **whether it works inside Claude Desktop's sandboxed iframe is gate item 5, still open.**
 - Not downloaded or run: the `ext-apps` repo's `basic-host` test harness (I did not clone and execute third-party code unasked). It would be a way to test the iframe without Claude Desktop if item 4 fails.
 
-**Remaining NEEDS HUMAN steps (gate 3–6)** — the spike server was left running on `0.0.0.0:5000` for this. From a fresh clone: `git checkout spike/mcp-app`, then `cd spike/ui && npm install && npm run build`, then `spike/venv/Scripts/python.exe spike/server.py` (venv: `python -m venv spike/venv && spike/venv/Scripts/python.exe -m pip install -r requirements.txt fastmcp==4.2.0 a2wsgi==1.10.10`).
+****Third run (2026-11-18): host capabilities and `sendMessage`.** After rebuilding the spike UI with a `sendMessage` button and a capabilities readout:
+
+- **Host reports itself as `Claude 1.0.0`** and advertises: `openLinks`, `downloadFile`, `serverTools {listChanged}`, `serverResources {listChanged}`, `logging`, `sandbox`, **`updateModelContext {text, image}`**, **`message {text}`**. So the host *claims* to support `updateModelContext` with text, which makes "wrong content shape" unlikely; gate 6 failed even though the capability is advertised. Why the context never reaches the model's replies is still unexplained (the likeliest remaining cause is the host holding or dropping it; not proven).
+- **`sendMessage` returns `{}` (no `isError`) but does not post a message.** It **pre-fills the chat input box** with the text and shows a banner: "Use caution before running this prompt. Malicious content could trick Claude into attempting harmful actions or sharing your data." The user must press Enter to send. The screenshot shows the draft sitting in the composer; the owner did not report sending it. So an app can *propose* a prompt (user-confirmed), not inject one.
+- **Claude Desktop caches the `ui://` resource: the owner had to fully restart Claude Desktop to see the rebuilt UI.** A new chat or new tool call was not enough (my earlier "use a new chat" instruction was wrong). Every UI rebuild during Phase 3/4 testing needs a Desktop restart, and the same applies after deploying a new `ui/dist/mcp-app.html` to the server.
+
+**Implication for Phase 3 step 3.2 (proposed, not applied; owner to decide):** "Ask Claude about this stock" should be a button that calls `sendMessage` with a prompt that already contains the compact stock summary (user presses Enter), not `updateModelContext` followed by `sendMessage`. Drop the `updateModelContext` call, or keep it only as best-effort with no UI claim that depends on it. Anything the model must read in a *tool result* has to be in the text `content` (see above).
+
+Remaining NEEDS HUMAN steps (gate 3–6)** — the spike server was left running on `0.0.0.0:5000` for this. From a fresh clone: `git checkout spike/mcp-app`, then `cd spike/ui && npm install && npm run build`, then `spike/venv/Scripts/python.exe spike/server.py` (venv: `python -m venv spike/venv && spike/venv/Scripts/python.exe -m pip install -r requirements.txt fastmcp==4.2.0 a2wsgi==1.10.10`).
 
 Claude Desktop config (Settings → Developer → Edit Config; this install is the Store/MSIX build, so don't hunt for `%APPDATA%\Claude`). On Windows use `cmd /c` so `npx.cmd` resolves:
 
