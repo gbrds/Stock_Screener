@@ -29,7 +29,7 @@ Three goals, in the order they get built:
 
 | Phase | What | Size | Done |
 |---|---|---|---|
-| 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ◐ gate 1–5 pass; **6 not met as written** (`updateModelContext` never reached the model); `sendMessage` works but only prefills the chat box. Owner to decide if that closes Phase 0 |
+| 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ☑ 2026-11-18, **with gate item 6 NOT met** (accepted by owner; see Phase 0 notes) |
 | 1 | Backend foundation: tests, service layer, bug fixes | L | ☑ (2026-11-17) |
 | 2 | MCP server (text tools), mounted at `/mcp` | M | ☐ |
 | 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☐ |
@@ -179,7 +179,20 @@ Build the smallest possible thing in a `spike/` folder:
 
 ### Notes from implementation
 
-**2026-11-17, Claude Sonnet 5.5. Spike code is on branch `spike/mcp-app` (commit `1316a12`, never merge). Automated gate items 1–2 are done; items 3–6 are NEEDS HUMAN and not yet run, so the "does it render in Claude Desktop" question is still open.**
+**Closed 2026-11-18 by the owner. Spike code is on branch `spike/mcp-app` (never merge). Work done by Claude Sonnet 5.5 (2026-11-17/18).**
+
+Gate results (✅ = observed working, ❌ = observed not working, nothing is ticked that did not succeed):
+
+| # | Gate item | Result |
+|---|---|---|
+| 1 | `curl` `/` returns Flask page; MCP `initialize` POST to `/mcp` succeeds | ✅ |
+| 2 | Same two requests against the LAN IP | ✅ |
+| 3 | Claude Desktop lists/calls the `hello` tool | ✅ |
+| 4 | Calling it renders the UI inline | ✅ |
+| 5 | UI SDK component opens/closes and is keyboard-usable in the iframe | ✅ (Drawer: Tab, Escape, Close+Enter, outside click) |
+| 6 | After pressing the context button, Claude can answer "what did the app just tell you?" | ❌ **Not met.** See below |
+
+**Why item 6 is open but Phase 0 is closed anyway.** `updateModelContext` was tried three times across two days, once after choosing "always allow" on the tool permission prompt. Each time the host returned success and the app logged `ok`, yet Claude never knew the secret word. Claude Desktop advertises `updateModelContext {text, image}` in its capabilities, so this is not an unsupported feature or a bad content shape on our side. We did not find the cause and did not dig further, because the spike's purpose (can an MCP App render and talk to the server in Claude Desktop through mcp-remote, and is UI SDK usable in the iframe) was answered, and the only thing item 6 was guarding, getting a stock into the conversation, works through `sendMessage` instead (it pre-fills the chat box; the user presses Enter). **If a later phase wants `updateModelContext` to work, start over from this unexplained failure; do not assume it is a timing mistake, that was tried.** The owner accepted closing Phase 0 on this basis.
 
 Proven by running (against the LAN IP `<server-ip>`, not just localhost):
 
