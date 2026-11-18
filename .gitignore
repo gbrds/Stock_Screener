@@ -20,3 +20,7 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Phase 0 spike lives on branch spike/mcp-app; ignore its local build output here
+spike/ui/node_modules/
+spike/ui/dist/
