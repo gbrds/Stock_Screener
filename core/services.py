@@ -145,6 +145,15 @@ def scan_overview() -> dict:
     }
 
 
+def scan_summary() -> dict:
+    """Counts per flag plus the last *completed* scan (the data's freshness), without loading any rows."""
+    db = get_db()
+    summary = db.get_scan_stats()
+    summary["last_completed"] = next(
+        (dict(s) for s in db.get_scan_history() if s["status"] == schema.SCAN_COMPLETE), None)
+    return summary
+
+
 def browse(flag=None, q=None, sort=None, limit=None, offset=None) -> dict:
     flag   = _clean_flag(flag)
     q      = _clean_query(q)

@@ -473,7 +473,7 @@ class DatabaseService:
                 f.scan_date, f.pe_ratio, f.eps_ttm,
                 f.eps_growth_yoy, f.eps_growth_cagr,
                 f.peg_ratio, f.revenue_growth_yoy,
-                f.debt_equity, f.market_cap, f.avg_volume,
+                f.debt_equity, f.market_cap, f.avg_volume, f.pct_from_52w_high,
                 fl.flag, fl.notes
             FROM tickers t
             JOIN latest_financials f ON f.ticker_id = t.id

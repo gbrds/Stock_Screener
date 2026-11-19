@@ -5,3 +5,5 @@ numpy==2.4.6
 requests==2.34.2
 lxml==6.1.1
 curl_cffi==0.15.0
+fastmcp==4.2.0
+a2wsgi==1.10.10

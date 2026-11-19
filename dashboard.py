@@ -194,8 +194,30 @@ def _boot_recovery():
             scan_control.start()
 
 
+def build_asgi_app():
+    """Flask at / and the MCP server at /mcp, on one port.
+
+    The MCP routes are spliced in at the top level (path "/mcp" exactly) rather than via
+    Mount("/mcp"): a Mount only answers "/mcp/" and sends bare "/mcp" to Flask, which 404s
+    (proven in the Phase 0 spike). The Flask mount stays last so it catches everything else.
+    """
+    from a2wsgi import WSGIMiddleware
+    from starlette.applications import Starlette
+    from starlette.routing import Mount
+
+    from mcp_server import mcp
+
+    mcp_app = mcp.http_app(path="/mcp")
+    return Starlette(
+        routes=[*mcp_app.routes, Mount("/", app=WSGIMiddleware(app))],
+        lifespan=mcp_app.lifespan,
+    )
+
+
 if __name__ == "__main__":
+    import uvicorn
+
     get_db().initialize()
     _boot_recovery()
-    print("Dashboard running at http://localhost:5000")
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    print("Dashboard running at http://localhost:5000  (MCP server at /mcp)")
+    uvicorn.run(build_asgi_app(), host="0.0.0.0", port=5000)
