@@ -1,0 +1,85 @@
+/* Styles for the shared components (StockTable, FlagBadge, StockDetail). Rules ported from
+   templates/index.html (table.data, .badge, .kv, drawer sections), tokens from tokens.css. */
+
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.up { color: var(--up); }
+.down { color: var(--down); }
+.sym { font-family: var(--mono); font-weight: 600; font-size: 12.5px; letter-spacing: 0.3px; }
+.co { color: var(--text-dim); font-size: 12px; }
+
+/* ── Table ── */
+.table-wrap { overflow-x: auto; }
+table.data { width: 100%; border-collapse: collapse; }
+table.data thead th {
+  position: sticky; top: 0;
+  background: var(--panel);
+  color: var(--text-faint);
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase;
+  text-align: right; white-space: nowrap;
+  padding: 0 var(--cell-px); height: 32px;
+  border-bottom: 1px solid var(--border);
+}
+table.data thead th.left { text-align: left; }
+.th-btn {
+  all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit;
+}
+.th-btn:hover { color: var(--text); }
+.th-btn:focus-visible { outline: 2px solid var(--green-line); outline-offset: 2px; border-radius: 3px; }
+table.data thead th .arr { color: var(--green); font-size: 9px; }
+table.data tbody td {
+  height: var(--row-h); padding: 0 var(--cell-px);
+  text-align: right; white-space: nowrap;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 12.5px;
+}
+table.data tbody td.left { text-align: left; }
+table.data tbody td.co-cell { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+table.data tbody tr { cursor: pointer; }
+table.data tbody tr:hover td { background: var(--row-hover); }
+table.data tbody tr.sel td { background: var(--elevated); }
+.sym-btn {
+  all: unset; cursor: pointer;
+  font-family: var(--mono); font-weight: 600; font-size: 12.5px; letter-spacing: 0.3px;
+}
+.sym-btn:focus-visible { outline: 2px solid var(--green-line); outline-offset: 2px; border-radius: 3px; }
+.empty { color: var(--text-faint); text-align: center !important; padding: 48px 20px; font-family: var(--mono); font-size: 12px; }
+
+/* ── Badge ── */
+.badge {
+  display: inline-block; padding: 2px 7px; border-radius: 5px;
+  font-family: var(--mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.3px;
+}
+.badge.buy   { color: var(--green);  background: var(--green-soft); }
+.badge.watch { color: var(--yellow); background: var(--yellow-soft); }
+.badge.trap  { color: var(--red);    background: var(--red-soft); }
+.badge.none  { color: var(--text-faint); background: var(--panel-2); }
+
+/* ── Detail ── */
+.detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.detail-sym { font-size: 18px; }
+.section-title {
+  margin: 14px 0 4px;
+  color: var(--text-faint); font-family: var(--mono); font-size: 10px; font-weight: 400;
+  letter-spacing: 0.6px; text-transform: uppercase;
+}
+.kv { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border-soft); }
+.kv .k { color: var(--text-dim); font-size: 12px; cursor: help; }
+.kv .k:focus-visible { outline: 2px solid var(--green-line); outline-offset: 2px; border-radius: 3px; }
+.kv .v { font-family: var(--mono); font-size: 12.5px; text-align: right; }
+.trap-banner {
+  margin: 8px 0 2px; padding: 8px 10px; border-radius: 6px;
+  background: var(--red-soft); border: 1px solid var(--red);
+  font-size: 12.5px;
+}
+.trap-title { color: var(--red); font-family: var(--mono); font-size: 10px; letter-spacing: 0.5px; margin-bottom: 3px; }
+.notes p { margin: 0; font-size: 12px; color: var(--text-dim); line-height: 1.5; }
+.detail-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+
+/* ── EPS chart ── */
+.eps-chart { width: 100%; height: auto; display: block; }
+.eps-axis { stroke: var(--border); stroke-width: 1; }
+.eps-pos { fill: var(--green); opacity: 0.85; }
+.eps-neg { fill: var(--red); opacity: 0.85; }
+.eps-val { fill: var(--text-dim); font-family: var(--mono); font-size: 8px; }
+.eps-lbl { fill: var(--text-faint); font-family: var(--mono); font-size: 7.5px; }

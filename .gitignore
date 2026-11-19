@@ -24,3 +24,6 @@ Thumbs.db
 # Phase 0 spike lives on branch spike/mcp-app; ignore its local build output here
 spike/ui/node_modules/
 spike/ui/dist/
+
+# UI workspace (ui/dist IS committed: the server has no Node)
+ui/node_modules/

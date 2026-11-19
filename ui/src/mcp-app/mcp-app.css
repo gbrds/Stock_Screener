@@ -1,0 +1,89 @@
+/* MCP App layout, plus the mapping from our tokens onto UI SDK's --ui-* variables so its components
+   (styled by @ui-sdk/core/web.css) follow the same palette and the host's light / dark theme. */
+
+:root {
+  --ui-background: var(--panel);
+  --ui-foreground: var(--text);
+  --ui-muted: var(--panel-2);
+  --ui-muted-foreground: var(--text-dim);
+  --ui-border: var(--border);
+  --ui-input: var(--border);
+  --ui-primary: var(--text);
+  --ui-primary-foreground: var(--bg);
+  --ui-destructive: var(--red);
+  --ui-ring: var(--elevated);
+  --ui-ring-border: var(--text-faint);
+  --ui-radius: 6px;
+  --ui-font-sans: var(--sans);
+  --ui-font-mono: var(--mono);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page {
+  /* Tall enough that the side drawer (as tall as this frame) is usable even for a short list. */
+  min-height: 460px;
+  padding: 12px 14px 16px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+
+.app-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.app-head h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0.2px; }
+.muted { color: var(--text-dim); font-size: 12px; }
+.dim { opacity: 0.55; transition: opacity 0.12s; }
+.error-text { color: var(--red); font-size: 12.5px; margin: 0; }
+.error-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 10px; border-radius: 6px;
+  background: var(--red-soft); border: 1px solid var(--red); color: var(--text); font-size: 12.5px;
+}
+.sr-only, [data-slot="visually-hidden"] {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+/* Buttons (the old dashboard's .btn / .btn-go). */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 7px 12px; border-radius: 6px;
+  background: var(--elevated); color: var(--text);
+  border: 1px solid var(--border);
+  font: 500 12.5px var(--sans); cursor: pointer;
+}
+.btn:hover:not(:disabled) { border-color: var(--text-faint); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn:focus-visible { outline: 2px solid var(--green-line); outline-offset: 2px; }
+.btn-go { background: var(--green); color: #07120b; border-color: var(--green); }
+:root[data-theme="light"] .btn-go { color: #fff; }
+.btn-go:hover:not(:disabled) { border-color: var(--green); filter: brightness(1.08); }
+
+/* UI SDK parts */
+[data-slot="segmented-control"] { align-self: flex-start; max-width: 100%; overflow-x: auto; }
+[data-slot="pagination-list"] { display: flex; gap: 4px; justify-content: center; list-style: none; margin: 0; padding: 0; }
+
+/* Toasts sit bottom-left so they never cover the drawer's buttons on the right; keep clear of a 24rem drawer. */
+[data-slot="toast-region"] { width: clamp(12rem, calc(100vw - 27rem), 22rem); }
+
+/* web.css styles every tooltip trigger as a bordered button; metric labels should read as text. */
+.kv [data-slot="tooltip-trigger"] {
+  display: inline; height: auto; padding: 0; border: 0; background: none;
+  font-size: 12px; font-weight: 400; color: var(--text-dim);
+  text-decoration: underline dotted var(--text-faint); text-underline-offset: 3px; cursor: help;
+}
+.kv [data-slot="tooltip-trigger"]:hover:not([data-disabled]) { background: none; color: var(--text); }
+
+/* Drawer: web.css gives a 20rem right-hand sheet; make it scroll and a little wider. */
+[data-slot="drawer-content"] { overflow-y: auto; gap: 8px; }
+[data-slot="drawer-content"]:is([data-side="left"], [data-side="right"]) { width: 24rem; }
+.drawer-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.drawer-bar [data-slot="drawer-title"] {
+  margin: 0; font-size: 10px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-faint);
+}

@@ -1,0 +1,63 @@
+/* Design tokens. Dark values are copied from the :root block in templates/index.html (still there until
+   Phase 4 deletes it). Light values are new: the old dashboard is dark-only, Claude Desktop is not.
+   No web fonts: the MCP App sandbox blocks external loads, so system stacks only. */
+
+:root {
+  --bg: #0c0c0e;
+  --panel: #131316;
+  --panel-2: #17171b;
+  --elevated: #1c1c21;
+  --row-hover: #1e1e24;
+  --border: #27272e;
+  --border-soft: #1d1d22;
+  --text: #f3f3f5;
+  --text-dim: #9b9ba4;
+  --text-faint: #65656e;
+
+  --green: #2ecc71;
+  --green-soft: rgba(46, 204, 113, 0.13);
+  --green-line: rgba(46, 204, 113, 0.55);
+  --yellow: #e3b341;
+  --yellow-soft: rgba(227, 179, 65, 0.13);
+  --yellow-line: rgba(227, 179, 65, 0.5);
+  --red: #f0524a;
+  --red-soft: rgba(240, 82, 74, 0.13);
+
+  --up: var(--green);
+  --down: #f0524a;
+  --dot-none: #3a3a42;
+
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+
+  --row-h: 30px;
+  --cell-px: 12px;
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #ffffff;
+  --panel: #f6f6f8;
+  --panel-2: #efeff2;
+  --elevated: #e9e9ee;
+  --row-hover: #f0f0f4;
+  --border: #d6d6de;
+  --border-soft: #e4e4ea;
+  --text: #1a1a1f;
+  --text-dim: #55555f;
+  --text-faint: #7d7d88;
+
+  --green: #1a8f4c;
+  --green-soft: rgba(26, 143, 76, 0.12);
+  --green-line: rgba(26, 143, 76, 0.5);
+  --yellow: #9a6f00;
+  --yellow-soft: rgba(154, 111, 0, 0.12);
+  --yellow-line: rgba(154, 111, 0, 0.45);
+  --red: #c0352e;
+  --red-soft: rgba(192, 53, 46, 0.1);
+  --down: #c0352e;
+  --dot-none: #b9b9c2;
+
+  color-scheme: light;
+}
