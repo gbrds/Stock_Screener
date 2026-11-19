@@ -32,7 +32,7 @@ Three goals, in the order they get built:
 | 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ☑ 2026-11-18, **with gate item 6 NOT met** (accepted by owner; see Phase 0 notes) |
 | 1 | Backend foundation: tests, service layer, bug fixes | L | ☑ (2026-11-17) |
 | 2 | MCP server (text tools), mounted at `/mcp` | M | ☑ 2026-11-19 (Claude Desktop check reported by owner as "overall all seemed success"; see Phase 2 notes) |
-| 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☐ |
+| 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ◐ 2026-11-19 code + automated gate done; **NEEDS HUMAN Claude Desktop check still pending** (not ticked until the owner has run it; see Phase 3 notes) |
 | 4 | Web dashboard migration to Vite + React 19 + UI SDK | L | ☐ |
 | 5 | Repo hygiene | S | ☐ |
 
@@ -535,14 +535,68 @@ venv/Scripts/python.exe -m pytest -q
 
 **NEEDS HUMAN** in Claude Desktop, seeded DB: list renders; filter and paging work; row click opens the drawer; watchlist button round-trips; "Ask Claude" produces a reply that clearly used the selected stock; light and dark both readable.
 
-### UI SDK go/no-go (write the verdict here)
+### UI SDK go/no-go
 
-Answer, with specifics: Did every component used work in the iframe? Any accessibility or focus bugs? How much styling work per component? Did a beta API differ from its docs?
-- **Go** → Phase 4 as written.
-- **No-go** → Phase 4 still happens (Vite + React 19 fix B11/B12 regardless) but keeps hand-rolled modals/drawer; the App keeps whatever works. Owner decides.
+**Provisional verdict: GO, pending the Claude Desktop check.** Everything below was observed in headless Chromium inside a `sandbox="allow-scripts"` iframe talking to a mock host (see the notes). **Nothing here was observed in Claude Desktop**; the owner's check can overturn it, so this is not final until then.
+
+- **Did every component used work in the iframe?** Yes, in Chromium: Drawer, Segmented Control, Pagination, Tooltip, Toast all rendered from the single-file bundle, opened/closed, and fired their callbacks. (Phase 0 separately showed the Drawer working in Claude Desktop itself; the other four are unconfirmed there.)
+- **Accessibility / focus:** Drawer opened from a row via keyboard (Tab to the symbol button, Enter) moves focus inside; 40 Tab presses stay inside; Escape and the Close button close it; focus returns to the symbol button that opened it. Tooltips open on keyboard focus of a label. Segmented Control and Pagination are `radio` / `button` roles with names. No console errors or warnings in the successful runs. Not tested: screen readers, touch.
+- **Styling work per component:** low for most because `@ui-sdk/core/web.css` styles every part and reads `--ui-*` variables, which I pointed at our tokens (twelve lines), so light/dark follows the host with no per-component work. The exceptions (all in `ui/src/mcp-app/mcp-app.css`):
+  - **Tooltip trigger** is styled by web.css as a bordered button; the metric labels needed an override to read as text.
+  - **Pagination Previous/Next** are sized as icon-only buttons unless their content is only a `[data-slot="visually-hidden"]` span; passing plain text overlapped the next page link. web.css does **not** define `[data-slot="visually-hidden"]`, so we define it ourselves.
+  - **Toast region** defaults to bottom-right, which covered the drawer's action buttons; moved to bottom-left.
+  - Drawer needed `overflow-y: auto` and a wider width.
+- **Did a beta API differ from its docs?** No. All five components type-checked against the shipped docs on the first attempt. The only surprises were the two web.css behaviours above (docs say the parts are unstyled and web.css is optional; they do not warn that its icon-button rule depends on the content).
+- **Cost:** bundle is 754 kB (216 kB gzip), 88 kB more than the Phase 0 spike, with the five components plus React 19.
+- **Decision for the owner:** Go = Phase 4 as written. If the Desktop check shows any of the five misbehaving in its iframe, say which; the fallback in the plan (hand-rolled for that one component) is a small change because each is used in one place.
 
 ### Notes from implementation
-_(empty)_
+
+**Written 2026-11-19 by Claude Sonnet 5.5. Not pushed. Code, automated gate and a browser test against a mock host are done; the NEEDS HUMAN Claude Desktop check is NOT done, which is why the Status table row is not ticked.**
+
+What was built (all under `ui/`, plus two small server changes):
+
+- `ui/` workspace with exact pins from Phase 0 (`package.json`; `package-lock.json` committed). Scripts: `typecheck`, `build:app`, `build:web` (stub that just echoes), `build` (= `build:app` then `build:web`). `ui/node_modules/` is in `.gitignore`; **`ui/dist/mcp-app.html` is committed** (753 kB, one file).
+- `src/shared/`: `tokens.css` (dark values copied from `templates/index.html`; new light values under `[data-theme="light"]`; system font stacks), `format.ts`, `types.ts`, `stock-keys.json`, `FlagBadge.tsx`, `StockTable.tsx`, `StockDetail.tsx` (+ an `EpsChart` inline-SVG bar chart, no chart library), `shared.css` (rules ported from the old table/badge/drawer CSS).
+- `src/mcp-app/`: `useMcpApp.ts` (module-level `App`, listeners registered before `connect()`, `callTool`, `proposeMessage`), `App.tsx`, `main.tsx`, `mcp-app.css` (maps our tokens onto UI SDK's `--ui-*` variables).
+- `mcp_server.py`: `screen_stocks` and `get_stock` now carry `app=AppConfig(resource_uri="ui://screener/app.html")`; new `@mcp.resource` reads `ui/dist/mcp-app.html` on every request (a rebuild needs no restart; **Claude Desktop still caches the resource, so it needs a full restart to see a new build**, per Phase 0) and returns a "run `npm run build:app`" page if the file is missing.
+- Tests (176 pass, was 169): `tests/test_ui_contract.py` (stock-keys.json == Python `STOCK_KEYS`; every key declared in `types.ts`; the built file has no external script/link/import and is the only file in `ui/dist`) and four new tests in `tests/test_mcp_server.py` (only the two stock tools point at the app; resource mime type `text/html;profile=mcp-app` and re-read per request; missing-file fallback; the committed build is the real app).
+
+**Deploy:** the server needs only `git pull` and a restart; no new Python deps and no Node on the server. After a deploy, fully restart Claude Desktop on the client.
+
+Behaviour (how it maps to step 3.2):
+
+- Which tool a result came from is decided by the shape of `structuredContent` (`stocks` array = list, `sym` string = detail), because the `toolresult` event does not carry the tool name.
+- List: sortable table, flag Segmented Control (Buy/Trap/Watch/Pass/Error/All), Pagination, "Data as of …" in the header, empty states ("No scan data yet." when there is no completed scan, otherwise "No stocks match this filter."). Filter, sort and page all re-call `screen_stocks` via `callServerTool`; a request counter drops out-of-order responses. A tool error shows a banner with Retry.
+- Detail: row click (or Enter on the symbol button) opens a UI SDK Drawer that calls `get_stock`. Sections Valuation / Growth / Quality / Risk / Meta, trap banner, flag notes, EPS bar chart, a Tooltip on every metric label, add/remove watchlist with a Toast. A `get_stock` result pushed by the host with no list behind it renders the detail inline instead of in a drawer. A new list pushed by the host closes the drawer (stale selection).
+- Theme: `applyDocumentTheme` on connect and on `hostcontextchanged`.
+
+**Deviations and judgment calls (veto any):**
+
+1. **"Ask Claude about this stock" uses `sendMessage` only; `updateModelContext` is not called.** Step 3.2 says `updateModelContext` then `sendMessage`. Phase 0 found `updateModelContext` is accepted by Claude Desktop but never reaches the model (gate item 6, unexplained), and proposed exactly this change, marked "owner to decide". I applied it without asking because the alternative ships a button whose first half is known not to work. The prompt carries a compact one-paragraph summary of the stock (`stockSummary()` in `format.ts`) so it works with no model context. Per Phase 0, `sendMessage` only pre-fills the chat box and the user must press Enter; the toast says so ("Prompt added to the chat box. Press Enter there to send it to Claude."). If the host returns `isError` or throws, the toast says Claude Desktop did not take the message and to ask in the chat. **If you want `updateModelContext` back as best-effort, it is a two-line addition in `DetailPanel.askClaude`.**
+2. **Sorting is server-side and only on the six keys the server whitelists** (`peg, pe, eps_cagr, rev_yoy, mcap, from_high`); Symbol, Company, Flag and EPS YoY headers are not sortable. Sorting a 25-row page client-side would mislead on a paged list. Direction is fixed per key by the server (peg/pe ascending, the rest descending), so clicking a header selects the key; it does not toggle. Say so if you want a direction toggle (needs a server change).
+3. **`fmtMcap` and revenue/FCF now carry a `$`** (`$1.2B`), as the plan's example says; the old `static/views.jsx` printed `1.2B`. Percentages keep the old one decimal (`+12.3%`), whereas the MCP text tool uses whole numbers. `fmtMoney` is new (the old code did `'$' + fmtN(...)` inline).
+4. **Watchlist state is not in `get_stock`'s result**, so the drawer calls `get_watchlist` each time it opens to decide between "Add" and "Remove". No server change; costs one extra tool call per open. If that call fails the button stays disabled and the stock is still readable.
+5. **The page has `min-height: 460px`** so the drawer (which is as tall as the iframe) is usable on a short list. Claude Desktop's real inline frame height and whether it honours auto-resize are unknown; this is the thing most likely to look different there.
+6. Toasts are bottom-left with a width capped to leave room for a 24rem drawer; in a frame narrower than about 600 px a toast still overlaps the drawer's left edge (seen at 520 px; it covers part of the left of the watchlist button, nothing is unreachable once it times out).
+7. `build:web` is the stub the plan asked for. `vite.config.ts` builds only `mcp-app.html`; Phase 4 will need its own config or a mode switch.
+
+**What I ran to check (this is also the gate):**
+
+- `cd ui; npm run typecheck` -> no output, exit 0. `npm run build:app` -> `dist/mcp-app.html 753.87 kB │ gzip: 215.58 kB`, exit 0; `ls dist` shows that single file. `grep -oE "https?://…" ui/dist/mcp-app.html` -> only XML/SVG/MathML/xlink namespace URIs, `react.dev/errors/` (React error-message text), JSON-schema `$schema` identifiers and library message strings; no `<script src>`, `<link>`, `@import` or `url(http…)` (also asserted by `test_built_app_is_one_self_contained_file`).
+- `venv/Scripts/python.exe -m pytest -q` -> `176 passed`. `python -c "import dashboard, batch_runner, scanner, screener, mcp_server"` -> `imports ok`.
+- Started the real `python dashboard.py` on a seeded temp DB and used a FastMCP HTTP client against `http://127.0.0.1:5000/mcp`: `screen_stocks` and `get_stock` listed with `_meta.ui.resourceUri = ui://screener/app.html`; `resources/read` returned mime `text/html;profile=mcp-app`, 753,779 bytes; `screen_stocks BUY_CANDIDATE` returned AAAA, BBBB; `GET /` 200. Then stopped it.
+- **Mock-host browser test (my own check, not part of the plan's gate; not Claude Desktop).** A throwaway harness in the session scratchpad (not committed): a page with `<iframe sandbox="allow-scripts">` that answers the ext-apps handshake (`ui/initialize`, `tool-result`, `host-context-changed`, `ui/message`) and forwards `tools/call` to the real FastMCP server on a seeded temp DB, driven by Playwright/Chromium 148. Observed: list renders; Buy filter -> AAAA, BBBB; sort by Mkt cap sets `aria-sort`; pager Prev 1 2 Next, page 2 shows the next five rows; Enter on a symbol button opens the drawer; trap banner `eps_yoy<0` for TRPA; EPS chart label `1.76, 2.15, 2.62, 3.20`; Tab stays inside; tooltip text on keyboard focus; add then remove watchlist with toasts; Ask Claude sends one `ui/message` containing the summary and shows the toast; Escape closes and focus returns to the symbol button; host-pushed `get_stock` opens the drawer, host-pushed list closes it; `get_stock` first renders inline; `get_stock XYZ` shows `Unknown symbol 'XYZ'`; no-match query shows "No scan data yet."; `isError` from `ui/message` shows the fallback toast; light and dark screenshots readable. **Caveat:** one multi-scenario run logged `net::ERR_NO_BUFFER_SPACE` and a `Failed to fetch` page error; both come from the host page's own fetches to my Python harness (Windows socket exhaustion across many page opens), not from the app, and the single-scenario runs had zero console errors. The mock host is my reading of the protocol from the installed typings; real Claude Desktop may differ.
+
+**NEEDS HUMAN (the owner's step; not done).** The Phase 2 `screener` config entry already points at `http://<server-ip>:5000/mcp`. On this machine: `$env:SCREENER_DB_PATH="<fresh path>"; venv\Scripts\python.exe tools\seed_demo.py; venv\Scripts\python.exe dashboard.py`, then **fully quit and restart Claude Desktop** (it caches the `ui://` resource and tool list), new chat, then:
+
+1. "What are my buy candidates?" -> the list renders inline (AAAA, BBBB); the header says "No completed scan yet" because the demo DB has no scan history.
+2. Click an "All" segment, a column header such as PEG / Mkt cap, and a page link: each re-queries and updates (the demo DB has 10 stocks under All; ask for `limit` 5 to see paging: "Show all stocks, 5 per page").
+3. Click a row: the drawer opens; check the TRPA trap banner, a tooltip on a label, Escape closes, Tab stays inside.
+4. "Add to watchlist" then "remove": a toast each time, and ask Claude "what is on my watchlist?" to confirm the round trip.
+5. "Ask Claude about this stock": expect the chat box to fill with a prompt that contains the stock's numbers and a banner warning; press Enter and check the reply uses them.
+6. Toggle Claude Desktop light/dark and confirm both are readable.
+Report what differs; items most likely to differ are listed in judgment calls 5 and 6.
 
 ---
 
