@@ -31,7 +31,7 @@ Three goals, in the order they get built:
 |---|---|---|---|
 | 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ☑ 2026-11-18, **with gate item 6 NOT met** (accepted by owner; see Phase 0 notes) |
 | 1 | Backend foundation: tests, service layer, bug fixes | L | ☑ (2026-11-17) |
-| 2 | MCP server (text tools), mounted at `/mcp` | M | ◐ 2026-11-19: code and automated gate done; **NEEDS HUMAN gate (Claude Desktop) not yet run**, so not ticked |
+| 2 | MCP server (text tools), mounted at `/mcp` | M | ☑ 2026-11-19 (Claude Desktop check reported by owner as "overall all seemed success"; see Phase 2 notes) |
 | 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☐ |
 | 4 | Web dashboard migration to Vite + React 19 + UI SDK | L | ☐ |
 | 5 | Repo hygiene | S | ☐ |
@@ -450,7 +450,7 @@ Rules:
 
 ### Notes from implementation
 
-**Code done 2026-11-19 by Claude Sonnet 5.5. Not pushed. The NEEDS HUMAN gate item (Claude Desktop) has not been run; tick Phase 2 in the Status table only after the owner has.**
+**Done 2026-11-19 by Claude Sonnet 5.5. Not pushed. NEEDS HUMAN gate item run by the owner in Claude Desktop (config entry `screener` in `Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json`, demo DB `data/demo.db`): reported as "overall all seemed success". That is a one-line summary; the owner did not itemise the three prompts (buy candidates / why is TRPA demoted / add WCHB), so per-prompt output was not seen by me.**
 
 What the next session must know:
 
@@ -475,9 +475,10 @@ Gate as run (all on this machine, seeded temp DB in the scratchpad, never `data/
 - `venv/Scripts/python.exe -m pytest -q` -> `169 passed`.
 - `venv/Scripts/python.exe -c "import dashboard, batch_runner, scanner, screener, mcp_server"` -> `imports ok`.
 - `python dashboard.py` on a freshly seeded DB: `GET /`, `/api/scan`, `/api/status`, `/api/watchlist`, `/api/holdings`, `/api/browse?limit=5`, `/api/ticker/AAAA`, `/api/log` all 200, and `POST /mcp` `initialize` 200, against both `localhost` and `<server-ip>`.
+- **Claude Desktop config location (this machine):** `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc\claude_desktop_config.json` (not `%APPDATA%\Claude` and not under `Packages\...\LocalCache`). The Phase 0 `screener-spike` key was renamed `screener`.
 - A FastMCP HTTP client against `http://<server-ip>:5000/mcp` listed the 10 tools (annotations as above), and `screen_stocks`, `get_stock TRPA`, `add_to_watchlist AAAA`, `get_scan_status` returned the expected text; `get_stock XYZ` raised `ToolError: Unknown symbol 'XYZ'`. **Not run:** mcp-remote or Claude Desktop (that is the NEEDS HUMAN item).
 
-**NEEDS HUMAN, to finish the gate.** On this machine with a seeded DB: `$env:SCREENER_DB_PATH="<fresh path>"; venv\Scripts\python.exe tools\seed_demo.py; venv\Scripts\python.exe dashboard.py`. Claude Desktop config is the Phase 0 one with the `screener-spike` name changed to `screener` (`cmd /c npx -y mcp-remote@0.16.6 http://<server-ip>:5000/mcp --allow-http`); fully quit and restart Desktop (it caches tool lists too, as it did the UI resource). Then ask: "What are my buy candidates?" (expect AAAA, BBBB), "Why is TRPA demoted?" (expect `eps_yoy<0`), "Add WCHB to my watchlist". The demo DB has no scan history, so "data as of" will say no completed scan.
+**NEEDS HUMAN (done; kept for re-running).** On this machine with a seeded DB: `$env:SCREENER_DB_PATH="<fresh path>"; venv\Scripts\python.exe tools\seed_demo.py; venv\Scripts\python.exe dashboard.py`. Claude Desktop config is the Phase 0 one with the `screener-spike` name changed to `screener` (`cmd /c npx -y mcp-remote@0.16.6 http://<server-ip>:5000/mcp --allow-http`); fully quit and restart Desktop (it caches tool lists too, as it did the UI resource). Then ask: "What are my buy candidates?" (expect AAAA, BBBB), "Why is TRPA demoted?" (expect `eps_yoy<0`), "Add WCHB to my watchlist". The demo DB has no scan history, so "data as of" will say no completed scan.
 
 ---
 
