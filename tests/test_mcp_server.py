@@ -10,6 +10,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 import config
+import mcp_server
 from core import scan_control
 from mcp_server import FLAG_MEANINGS, mcp
 
@@ -181,6 +182,49 @@ def test_stop_scan(seeded_db):
     claim_live_scan(seeded_db)
     assert call("stop_scan").structured_content["ok"] is True
     assert seeded_db.get_active_scan()["stop_requested"] == 1
+
+
+# ── MCP App (ui://screener/app.html) ──────────────────────────────────────────
+
+APP_TOOLS = {"screen_stocks", "get_stock"}
+
+
+def test_only_the_two_stock_tools_point_at_the_app():
+    async def run():
+        async with Client(mcp) as client:
+            return await client.list_tools()
+    for tool in asyncio.run(run()):
+        ui = (tool.meta or {}).get("ui")
+        if tool.name in APP_TOOLS:
+            assert ui == {"resourceUri": mcp_server.APP_URI}, tool.name
+        else:
+            assert ui is None, tool.name
+
+
+def read_app_resource():
+    async def run():
+        async with Client(mcp) as client:
+            return await client.read_resource(mcp_server.APP_URI)
+    return asyncio.run(run())[0]
+
+
+def test_app_resource_is_served_with_the_mcp_app_mime_type(tmp_path, monkeypatch):
+    page = tmp_path / "mcp-app.html"
+    page.write_text("<html>built v1</html>", encoding="utf-8")
+    monkeypatch.setattr(mcp_server, "APP_FILE", page)
+    first = read_app_resource()
+    assert first.mime_type == "text/html;profile=mcp-app" and first.text == "<html>built v1</html>"
+    page.write_text("<html>built v2</html>", encoding="utf-8")   # a rebuild shows up without a restart
+    assert read_app_resource().text == "<html>built v2</html>"
+
+
+def test_app_resource_says_how_to_build_when_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(mcp_server, "APP_FILE", tmp_path / "nope.html")
+    assert "npm run build:app" in read_app_resource().text
+
+
+def test_committed_build_is_the_real_app():
+    assert "Stock Screener" in mcp_server.APP_FILE.read_text(encoding="utf-8")
 
 
 # ── Not exposed on purpose ────────────────────────────────────────────────────

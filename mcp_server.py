@@ -3,13 +3,15 @@ The screener as an MCP server (FastMCP). Mounted at /mcp by dashboard.py.
 
 Tools are thin: they call core.services / core.scan_control, then render the result as
 structured data plus a short text table. No SQL and no row-shaping here. The model reads
-the text `content`; the structured copy is for UIs (Phase 3).
+the text `content`; the structured copy is for the MCP App in ui/.
 """
 
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Annotated
 
 from fastmcp import FastMCP
+from fastmcp.apps import AppConfig
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from mcp.types import ToolAnnotations
@@ -53,6 +55,23 @@ Not available here by design: editing holdings, wiping data, CSV export. Those s
 mcp = FastMCP("Stock Screener", instructions=INSTRUCTIONS)
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+
+# The MCP App: one single-file page (built by `npm run build:app` in ui/, committed) that renders the
+# structured results of screen_stocks and get_stock inside Claude Desktop.
+APP_URI = "ui://screener/app.html"
+APP_FILE = Path(__file__).parent / "ui" / "dist" / "mcp-app.html"
+APP_MISSING_HTML = ("<!doctype html><html><body style=\"font-family:system-ui;padding:16px\">"
+                    "The screener UI has not been built. Run <code>npm run build:app</code> in <code>ui/</code>."
+                    "</body></html>")
+
+
+@mcp.resource(APP_URI)
+def screener_app() -> str:
+    """The interactive screener view. Read on every request, so a rebuild needs no server restart."""
+    try:
+        return APP_FILE.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return APP_MISSING_HTML
 
 
 @contextmanager
@@ -114,7 +133,7 @@ def _as_of(summary: dict) -> str:
 
 # ── Read tools ────────────────────────────────────────────────────────────────
 
-@mcp.tool(annotations=READ_ONLY)
+@mcp.tool(annotations=READ_ONLY, app=AppConfig(resource_uri=APP_URI))
 def screen_stocks(
     flag: Annotated[str, Field(description="One of BUY_CANDIDATE, TRAP_DEMOTED, WATCHLIST, PASS, ERROR, or ALL.")]
     = schema.FLAG_BUY_CANDIDATE,
@@ -145,7 +164,7 @@ def screen_stocks(
                             "query": query, "limit": limit, "offset": offset, **_freshness(summary)})
 
 
-@mcp.tool(annotations=READ_ONLY)
+@mcp.tool(annotations=READ_ONLY, app=AppConfig(resource_uri=APP_URI))
 def get_stock(symbol: Annotated[str, Field(description="Ticker symbol, e.g. AAPL.")]) -> ToolResult:
     """Every stored field for one ticker: flag and notes, valuation, growth, quality, risk, trap reason, EPS history."""
     with _plain_errors():
