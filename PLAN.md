@@ -31,7 +31,7 @@ Three goals, in the order they get built:
 |---|---|---|---|
 | 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ☑ 2026-11-18, **with gate item 6 NOT met** (accepted by owner; see Phase 0 notes) |
 | 1 | Backend foundation: tests, service layer, bug fixes | L | ☑ (2026-11-17) |
-| 2 | MCP server (text tools), mounted at `/mcp` | M | ☐ |
+| 2 | MCP server (text tools), mounted at `/mcp` | M | ◐ 2026-11-19: code and automated gate done; **NEEDS HUMAN gate (Claude Desktop) not yet run**, so not ticked |
 | 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☐ |
 | 4 | Web dashboard migration to Vite + React 19 + UI SDK | L | ☐ |
 | 5 | Repo hygiene | S | ☐ |
@@ -449,7 +449,35 @@ Rules:
 - **NEEDS HUMAN:** in Claude Desktop (config from Phase 0, pointed at the dev machine with a seeded DB): "What are my buy candidates?", "Why is <trap ticker> demoted?", "Add <ticker> to my watchlist" all work.
 
 ### Notes from implementation
-_(empty)_
+
+**Code done 2026-11-19 by Claude Sonnet 5.5. Not pushed. The NEEDS HUMAN gate item (Claude Desktop) has not been run; tick Phase 2 in the Status table only after the owner has.**
+
+What the next session must know:
+
+- **Server deploy:** the owner must run `pip install -r requirements.txt` on the server (adds `fastmcp==4.2.0`, `a2wsgi==1.10.10`; pulls in `uvicorn 0.54.0`, `starlette 1.10.0`, `mcp 2.3.0`, ...). `websockets` stayed at 16.0 in the main venv this time (Phase 0 saw 17.4 in the spike venv), so the yfinance concern from Phase 0 did not materialise here; **still no real yfinance scan was run after installing**, so press Start once on the server to be sure.
+- **Serving:** `dashboard.py` gains `build_asgi_app()` (Phase 0 layout: `mcp.http_app(path="/mcp")` routes spliced in at top level, Flask under `Mount("/", WSGIMiddleware(app))`, `lifespan=mcp_app.lifespan`); `__main__` runs it with uvicorn on `0.0.0.0:5000`. `python dashboard.py` is unchanged. URL is `http://<ip>:5000/mcp`, no trailing slash. `host_origin_protection` left at its default (off), so no allowed-hosts list is needed. `app.run(...)` is gone; the Flask app object `dashboard.app` is unchanged, so tests and the old routes work as before.
+- **`mcp_server.py`** holds the FastMCP instance, `INSTRUCTIONS`, `FLAG_MEANINGS`, 10 tools and the text rendering. Each tool returns `ToolResult(content=<text table>, structured_content=<dict>)`. `structured_content` must be a dict, so list results are wrapped (`{"stocks": [...], ...}`, `{"holdings": [...]}`, `{"watchlist": [...]}`); `get_stock` returns the `stock_dict` itself. Per Phase 0, only the text reaches the model; the structured copy is for the Phase 3 UI.
+- **FastMCP 4.2.0 specifics (checked against the docs page and the installed source):** annotations are `mcp.types.ToolAnnotations`; **construct and read them with the snake_case names** (`read_only_hint`, ...), because reading the camelCase attributes raises a deprecation warning under mcp 2.x (the wire format is still camelCase, confirmed over HTTP). `ToolError` raised from a tool comes back as `isError: true` with the message intact; the in-memory client raises it on `call_tool` (default `raise_on_error=True`).
+- **Errors:** services' `ValidationError`/`NotFoundError` are converted to `ToolError` with the same message (`Unknown symbol 'XYZ'`). A refused scan action (`start_scan` while live, `stop_scan` with nothing to stop) is **a normal result with `ok: false` and a reason**, not a tool error, because the plan says "Started, or why not".
+- **Tests:** `tests/test_mcp_server.py` (22 tests) uses `fastmcp.Client(mcp)` in memory and `asyncio.run` inside plain sync tests; I did **not** add `pytest-asyncio` (not on the approved list). One test builds the combined ASGI app with Starlette's `TestClient` and asserts `/` is 200, `/mcp` initialize is 200 and `/mcp/` is 404. Suite: 169 passed.
+
+Judgment calls (veto any):
+
+1. **Added `services.scan_summary()`** (counts per flag + last *completed* scan) so `get_scan_status` and the freshness line need no row loading. Plan did not list it.
+2. **Added `f.pct_from_52w_high` to `browse_tickers`' SELECT.** Without it `screen_stocks` could `sort=from_high` but showed an empty column (found on the wire check), and Phase 3's list view needs the field. It is an extra column; web JSON gains a `from_high` value where it was `null`.
+3. **"Freshness" = the last completed scan's `completed_at`** (`data_as_of` is its date). Per-stock `scan_date` is also in the stock dicts. On a DB with no completed scan, results say "No completed scan yet." (the seeded demo DB has no scan_state rows, so this is what the owner will see on the dev machine).
+4. **Annotations:** reads `read_only_hint=True, open_world_hint=False`; `add_to_watchlist` / `start_scan` / `stop_scan` not destructive, idempotent; `remove_from_watchlist` `destructive_hint=True`; `start_scan` `open_world_hint=True` (it makes Yahoo requests).
+5. `screen_stocks` accepts `flag` of any case (service upper-cases it) and `ALL`; `limit` default 25 is set in the tool, the service default stays 100. Percentages in text are whole numbers (`+12%`), ratios 2 dp, P/E 1 dp (as the old UI); structured data keeps fractions.
+6. `add_to_watchlist` on an existing entry is a silent no-op (service behaviour from Phase 1), and the reply is "X is on the watchlist." rather than claiming it was added.
+
+Gate as run (all on this machine, seeded temp DB in the scratchpad, never `data/screener.db`):
+
+- `venv/Scripts/python.exe -m pytest -q` -> `169 passed`.
+- `venv/Scripts/python.exe -c "import dashboard, batch_runner, scanner, screener, mcp_server"` -> `imports ok`.
+- `python dashboard.py` on a freshly seeded DB: `GET /`, `/api/scan`, `/api/status`, `/api/watchlist`, `/api/holdings`, `/api/browse?limit=5`, `/api/ticker/AAAA`, `/api/log` all 200, and `POST /mcp` `initialize` 200, against both `localhost` and `<server-ip>`.
+- A FastMCP HTTP client against `http://<server-ip>:5000/mcp` listed the 10 tools (annotations as above), and `screen_stocks`, `get_stock TRPA`, `add_to_watchlist AAAA`, `get_scan_status` returned the expected text; `get_stock XYZ` raised `ToolError: Unknown symbol 'XYZ'`. **Not run:** mcp-remote or Claude Desktop (that is the NEEDS HUMAN item).
+
+**NEEDS HUMAN, to finish the gate.** On this machine with a seeded DB: `$env:SCREENER_DB_PATH="<fresh path>"; venv\Scripts\python.exe tools\seed_demo.py; venv\Scripts\python.exe dashboard.py`. Claude Desktop config is the Phase 0 one with the `screener-spike` name changed to `screener` (`cmd /c npx -y mcp-remote@0.16.6 http://<server-ip>:5000/mcp --allow-http`); fully quit and restart Desktop (it caches tool lists too, as it did the UI resource). Then ask: "What are my buy candidates?" (expect AAAA, BBBB), "Why is TRPA demoted?" (expect `eps_yoy<0`), "Add WCHB to my watchlist". The demo DB has no scan history, so "data as of" will say no completed scan.
 
 ---
 
