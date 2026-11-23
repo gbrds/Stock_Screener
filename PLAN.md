@@ -32,7 +32,7 @@ Three goals, in the order they get built:
 | 0 | Spike: prove MCP App + UI SDK render in Claude Desktop via mcp-remote | S | ☑ 2026-11-18, **with gate item 6 NOT met** (accepted by owner; see Phase 0 notes) |
 | 1 | Backend foundation: tests, service layer, bug fixes | L | ☑ (2026-11-17) |
 | 2 | MCP server (text tools), mounted at `/mcp` | M | ☑ 2026-11-19 (Claude Desktop check reported by owner as "overall all seemed success"; see Phase 2 notes) |
-| 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ◐ 2026-11-19 code + automated gate done; **NEEDS HUMAN Claude Desktop check still pending** (not ticked until the owner has run it; see Phase 3 notes) |
+| 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☑ 2026-11-23 (Claude Desktop check reported by owner as "overall ok", no errors; see Phase 3 notes) |
 | 4 | Web dashboard migration to Vite + React 19 + UI SDK | L | ☐ |
 | 5 | Repo hygiene | S | ☐ |
 
@@ -537,7 +537,7 @@ venv/Scripts/python.exe -m pytest -q
 
 ### UI SDK go/no-go
 
-**Provisional verdict: GO, pending the Claude Desktop check.** Everything below was observed in headless Chromium inside a `sandbox="allow-scripts"` iframe talking to a mock host (see the notes). **Nothing here was observed in Claude Desktop**; the owner's check can overturn it, so this is not final until then.
+**Verdict: GO.** The owner ran the Claude Desktop check on 2026-11-23 and reported "overall ok" with no errors, plus two cosmetic notes (default scrollbar looked odd, fixed; toast wanted an × button, added). The owner did not itemise each component, so the per-component detail below is still from my own run in headless Chromium inside a `sandbox="allow-scripts"` iframe against a mock host (see the notes), not from Desktop.
 
 - **Did every component used work in the iframe?** Yes, in Chromium: Drawer, Segmented Control, Pagination, Tooltip, Toast all rendered from the single-file bundle, opened/closed, and fired their callbacks. (Phase 0 separately showed the Drawer working in Claude Desktop itself; the other four are unconfirmed there.)
 - **Accessibility / focus:** Drawer opened from a row via keyboard (Tab to the symbol button, Enter) moves focus inside; 40 Tab presses stay inside; Escape and the Close button close it; focus returns to the symbol button that opened it. Tooltips open on keyboard focus of a label. Segmented Control and Pagination are `radio` / `button` roles with names. No console errors or warnings in the successful runs. Not tested: screen readers, touch.
@@ -552,7 +552,7 @@ venv/Scripts/python.exe -m pytest -q
 
 ### Notes from implementation
 
-**Written 2026-11-19 by Claude Sonnet 5.5. Not pushed. Code, automated gate and a browser test against a mock host are done; the NEEDS HUMAN Claude Desktop check is NOT done, which is why the Status table row is not ticked.**
+**Written 2026-11-19, finished 2026-11-23, by Claude Sonnet 5.5. Not pushed. Owner ran the NEEDS HUMAN Claude Desktop check on 2026-11-23 against `data/demo.db`: "overall ok", no errors, "Ask Claude" works (Desktop shows its own "read this before running" warning, which an app cannot suppress; accepted for now). That is a summary; I did not see per-step results, and the owner did not say whether light theme was readable or whether the frame height felt right (judgment call 5), so those two stay unconfirmed in Desktop.**
 
 What was built (all under `ui/`, plus two small server changes):
 
@@ -581,7 +581,7 @@ Behaviour (how it maps to step 3.2):
 6. Toasts are bottom-left with a width capped to leave room for a 24rem drawer; in a frame narrower than about 600 px a toast still overlaps the drawer's left edge (seen at 520 px; it covers part of the left of the watchlist button, nothing is unreachable once it times out).
 7. `build:web` is the stub the plan asked for. `vite.config.ts` builds only `mcp-app.html`; Phase 4 will need its own config or a mode switch.
 8. **Scrollbars follow the old dashboard** (`::-webkit-scrollbar`, 10 px, rounded thumb), via `--scroll-thumb` tokens with a light variant; added after the owner found the default one "weird" in Claude Desktop. The 2 px gap is transparent rather than `--bg`, so it sits on any background. Checked in Chromium (dark: clearly visible; light: faint, thumb `#c4c4cc` on `#f6f6f8`), not in Desktop.
-9. **Toast lifetime (owner asked whether they ever disappear).** Library default is 5 s, and the timer pauses while the pointer or focus is inside the toast region **or the window is inactive**. Measured in the mock host: pointer elsewhere -> gone after 5.3 s; focus moved out of the iframe (what "Ask Claude" does when Desktop fills its chat box) -> still present after 20 s. So a toast can outlive 5 s until the user clicks back into the frame. **Not changed**, waiting for the owner's choice: a hard backup `toast.dismiss(id)` timer (e.g. 8 s), and/or a close button on the toast.
+9. **Toast lifetime (owner asked whether they ever disappear).** Library default is 5 s, and the timer pauses while the pointer or focus is inside the toast region **or the window is inactive**. Measured in the mock host: pointer elsewhere -> gone after 5.3 s; focus moved out of the iframe (what "Ask Claude" does when Desktop fills its chat box) -> still present after 20 s. So a toast can outlive 5 s until the user clicks back into the frame. The owner then said toasts do disappear in Desktop and asked for a small ×: **added** (`ToastClose`, which `web.css` draws as an × icon). No backup timer was added; if a toast is ever seen lingering, the fix is a `toast.dismiss(id)` timer.
 
 **What I ran to check (this is also the gate):**
 

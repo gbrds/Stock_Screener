@@ -16,7 +16,7 @@ import {
   PaginationPrevious,
 } from "@ui-sdk/react/pagination"
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control"
-import { Toast, ToastDescription, ToastRegion, ToastTitle, toast } from "@ui-sdk/react/toast"
+import { Toast, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast } from "@ui-sdk/react/toast"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { fmtDate, stockSummary } from "../shared/format"
 import { StockDetail } from "../shared/StockDetail"
@@ -257,6 +257,7 @@ export function App() {
           <Toast>
             <ToastTitle />
             <ToastDescription />
+            <ToastClose aria-label="Dismiss" />
           </Toast>
         )}
       </ToastRegion>
