@@ -148,3 +148,23 @@ td.sigcell { width: 0; padding-left: 14px; }
   display: flex; align-items: center; gap: 12px;
   padding: 10px 22px; border-top: 1px solid var(--border); background: var(--panel);
 }
+
+/* ── Watchlist / Holdings extras ── */
+table.data tbody td.note-cell { max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.faint { color: var(--text-faint); }
+.row-x {
+  all: unset; cursor: pointer; padding: 0 4px;
+  color: var(--text-faint); font-family: var(--mono); font-size: 14px;
+}
+.row-x:hover { color: var(--text); }
+.row-x:focus-visible { outline: 2px solid var(--green-line); outline-offset: 2px; border-radius: 3px; }
+
+/* ── Entry dialogs (add to watchlist / add holding) ── */
+.entry-dialog { width: min(22rem, calc(100vw - 2rem)); }
+.entry-dialog form { display: flex; flex-direction: column; gap: 14px; }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dialog-head [data-slot="dialog-title"] { margin: 0; font-size: 14px; font-weight: 600; }
+.dialog-x { font-size: 18px; line-height: 1; }
+.dialog-actions { display: flex; gap: 10px; margin-top: 6px; }
+.dialog-actions .btn { flex: 1; }
+.modal-error { color: var(--red); font-family: var(--mono); font-size: 11.5px; }

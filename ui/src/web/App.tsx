@@ -1,12 +1,15 @@
+import { Toast, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast } from "@ui-sdk/react/toast"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Stock } from "../shared/types"
-import { api, EXPORT_CSV_URL } from "./api"
+import { AddWatchDialog } from "./AddWatchDialog"
+import { api, EXPORT_CSV_URL, messageOf } from "./api"
 import { ICONS, SearchIcon } from "./icons"
 import { ScanStrip } from "./Strips"
-import type { ScanState, ScanStats, ViewId } from "./types"
+import type { ScanState, ScanStats, ViewId, WatchRow } from "./types"
 import { useBrowse } from "./useBrowse"
 import { Browse } from "./views/Browse"
 import { MarketScan } from "./views/MarketScan"
+import { Watchlist } from "./views/Watchlist"
 
 const NAV: { id: ViewId; label: string }[] = [
   { id: "scan", label: "Market Scan" },
@@ -36,6 +39,8 @@ export function App() {
   const [buyRows, setBuyRows] = useState<Stock[]>([])
   const [nearMissRows, setNearMissRows] = useState<Stock[]>([]) // the screener's WATCHLIST flag
   const [stats, setStats] = useState<Partial<ScanStats>>({})
+  const [watchRows, setWatchRows] = useState<WatchRow[]>([]) // the user's watchlist
+  const [watchDialog, setWatchDialog] = useState<string | null>(null) // null = closed, otherwise the prefilled symbol
   const browse = useBrowse(view === "browse", query)
 
   const fetchStatus = useCallback(() => api.status().then(setStatus).catch(() => {}), [])
@@ -46,6 +51,18 @@ export function App() {
         .catch(() => {}),
     [],
   )
+
+  const fetchWatchlist = useCallback(() => api.watchlist().then(setWatchRows).catch(() => {}), [])
+
+  const removeWatch = useCallback(async (sym: string) => {
+    try {
+      await api.removeWatch(sym)
+      toast.success(`${sym} removed from the watchlist`)
+    } catch (e) {
+      toast.error("Could not remove " + sym, { description: messageOf(e) })
+    }
+    fetchWatchlist()
+  }, [fetchWatchlist])
 
   // Poll the status every 3 s; refresh the visible data while a scan runs and once when it ends.
   const wasActive = useRef(false)
@@ -61,16 +78,18 @@ export function App() {
 
   useEffect(() => {
     fetchScan()
+    fetchWatchlist()
     const tick = () => api.status().then((s) => onStatus.current(s)).catch(() => {})
     tick()
     const id = setInterval(tick, STATUS_POLL_MS)
     return () => clearInterval(id)
-  }, [fetchScan])
+  }, [fetchScan, fetchWatchlist])
 
   // Refresh a view's data when it is opened.
   useEffect(() => {
     if (view === "scan") fetchScan()
-  }, [view, fetchScan])
+    if (view === "watch") fetchWatchlist()
+  }, [view, fetchScan, fetchWatchlist])
 
   const running = !!(status && status.active && status.status === "running")
   const scanPct = status?.pct ?? 0
@@ -78,6 +97,7 @@ export function App() {
   const current = NAV.find((n) => n.id === view)!
   const subtitles: Partial<Record<ViewId, string>> = {
     scan: `${buyRows.length} buy · ${nearMissRows.length} near miss · sorted by PEG`,
+    watch: `${watchRows.length} pinned · user curated`,
     browse: `${browse.total.toLocaleString()} matching · page ${browse.page + 1} of ${browse.totalPages} · sorted by PEG`,
   }
   const sub = subtitles[view] ?? (running ? `scanning · ${scanPct}%` : "idle")
@@ -105,6 +125,7 @@ export function App() {
               {ICONS[n.id]}
               <span className="nav-text">{n.label}</span>
               {n.id === "scan" && buyRows.length > 0 && <span className="nav-badge green">{buyRows.length}</span>}
+              {n.id === "watch" && watchRows.length > 0 && <span className="nav-badge">{watchRows.length}</span>}
               {n.id === "status" && running && <span className="nav-badge green">{scanPct}%</span>}
             </button>
           ))}
@@ -138,6 +159,9 @@ export function App() {
               ⬇ Export CSV
             </a>
           )}
+          {view === "watch" && (
+            <button type="button" className="btn btn-sm" onClick={() => setWatchDialog("")}>+ Add to Watchlist</button>
+          )}
           <div className="meta-pill">
             <span className="dot" />
             <Clock />
@@ -149,6 +173,9 @@ export function App() {
           {view === "scan" && (
             <MarketScan rows={[...buyRows, ...nearMissRows]} query={query} onSelect={setSel} selectedSym={sel?.sym} />
           )}
+          {view === "watch" && (
+            <Watchlist rows={watchRows} query={query} onSelect={setSel} selectedSym={sel?.sym} onRemove={removeWatch} />
+          )}
           {view === "browse" && (
             <Browse
               rows={browse.rows} total={browse.total} flag={browse.flag} onFlag={browse.setFlag}
@@ -156,9 +183,23 @@ export function App() {
               onSelect={setSel} selectedSym={sel?.sym}
             />
           )}
-          {view !== "scan" && view !== "browse" && <div className="empty">{current.label} is not ported yet.</div>}
+          {view !== "scan" && view !== "watch" && view !== "browse" && <div className="empty">{current.label} is not ported yet.</div>}
         </div>
       </main>
+
+      {watchDialog !== null && (
+        <AddWatchDialog prefill={watchDialog} onClose={() => setWatchDialog(null)} onAdded={fetchWatchlist} />
+      )}
+
+      <ToastRegion side="bottom" align="end">
+        {() => (
+          <Toast>
+            <ToastTitle />
+            <ToastDescription />
+            <ToastClose aria-label="Dismiss" />
+          </Toast>
+        )}
+      </ToastRegion>
     </div>
   )
 }
