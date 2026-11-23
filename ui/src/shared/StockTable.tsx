@@ -1,18 +1,23 @@
+import type { ReactNode } from "react"
 import { FlagBadge } from "./FlagBadge"
 import { fmtMcap, fmtN, fmtPct, signClass } from "./format"
 import type { Stock } from "./types"
 
-type Column = {
+export type Column<T extends Stock = Stock> = {
   label: string
-  /** Server sort key; columns without one are not sortable. */
+  /** Sort key (a server key in the MCP App, a field name in the dashboard); columns without one are not sortable. */
   sort?: string
   left?: boolean
-  render: (s: Stock) => React.ReactNode
+  /** Extra class on the cell, e.g. "co-cell" for the truncating company column. */
+  cellClass?: string
+  /** Keep the header text for screen readers only (for icon-only columns). */
+  hideLabel?: boolean
+  render: (s: T) => ReactNode
 }
 
 const COLUMNS: Column[] = [
   { label: "Symbol", left: true, render: (s) => <button type="button" className="sym sym-btn" aria-label={`Details for ${s.sym}`}>{s.sym}</button> },
-  { label: "Company", left: true, render: (s) => <span className="co" title={s.name}>{s.name}</span> },
+  { label: "Company", left: true, cellClass: "co-cell", render: (s) => <span className="co" title={s.name}>{s.name}</span> },
   { label: "Flag", left: true, render: (s) => <FlagBadge flag={s.flag} signal={s.signal} /> },
   { label: "PEG", sort: "peg", render: (s) => fmtN(s.peg) },
   { label: "P/E", sort: "pe", render: (s) => fmtN(s.pe, 1) },
@@ -23,25 +28,32 @@ const COLUMNS: Column[] = [
   { label: "vs 52w high", sort: "from_high", render: (s) => <span className={signClass(s.from_high)}>{fmtPct(s.from_high)}</span> },
 ]
 
-export type StockTableProps = {
-  stocks: Stock[]
+export type StockTableProps<T extends Stock = Stock> = {
+  stocks: T[]
+  /** Defaults to the MCP App's list columns. */
+  columns?: Column<T>[]
+  /** Defaults to the symbol; pass one when a symbol can repeat (two holdings of the same ticker). */
+  rowKey?: (s: T) => string | number
   /** Active server sort key, and its fixed direction. */
   sort?: string | null
   sortAscending?: (key: string) => boolean
   /** Called with a column's sort key when its header is pressed. Omit to render plain headers. */
   onSort?: (key: string) => void
-  onSelect: (s: Stock) => void
+  onSelect: (s: T) => void
   selectedSym?: string | null
   emptyText?: string
 }
 
-export function StockTable({ stocks, sort, sortAscending, onSort, onSelect, selectedSym, emptyText }: StockTableProps) {
+export function StockTable<T extends Stock = Stock>({
+  stocks, columns, rowKey, sort, sortAscending, onSort, onSelect, selectedSym, emptyText,
+}: StockTableProps<T>) {
+  const COLS = (columns ?? (COLUMNS as unknown as Column<T>[]))
   return (
     <div className="table-wrap">
       <table className="data">
         <thead>
           <tr>
-            {COLUMNS.map((c) => {
+            {COLS.map((c) => {
               const active = !!c.sort && c.sort === sort
               const ascending = c.sort && sortAscending ? sortAscending(c.sort) : false
               return (
@@ -52,9 +64,11 @@ export function StockTable({ stocks, sort, sortAscending, onSort, onSelect, sele
                 >
                   {c.sort && onSort ? (
                     <button type="button" className="th-btn" onClick={() => onSort(c.sort!)}>
-                      {c.label}
+                      {c.hideLabel ? <span className="sr-only">{c.label}</span> : c.label}
                       {active && <span className="arr" aria-hidden="true">{ascending ? "▲" : "▼"}</span>}
                     </button>
+                  ) : c.hideLabel ? (
+                    <span className="sr-only">{c.label}</span>
                   ) : (
                     c.label
                   )}
@@ -66,12 +80,12 @@ export function StockTable({ stocks, sort, sortAscending, onSort, onSelect, sele
         <tbody>
           {stocks.map((s) => (
             <tr
-              key={s.sym}
+              key={rowKey ? rowKey(s) : s.sym}
               className={s.signal + (selectedSym === s.sym ? " sel" : "")}
               onClick={() => onSelect(s)}
             >
-              {COLUMNS.map((c) => (
-                <td key={c.label} className={c.label === "Company" ? "left co-cell" : c.left ? "left" : "num"}>
+              {COLS.map((c) => (
+                <td key={c.label} className={[c.left ? "left" : "num", c.cellClass].filter(Boolean).join(" ")}>
                   {c.render(s)}
                 </td>
               ))}
@@ -79,7 +93,7 @@ export function StockTable({ stocks, sort, sortAscending, onSort, onSelect, sele
           ))}
           {!stocks.length && (
             <tr>
-              <td colSpan={COLUMNS.length} className="empty">{emptyText ?? "No stocks to show."}</td>
+              <td colSpan={COLS.length} className="empty">{emptyText ?? "No stocks to show."}</td>
             </tr>
           )}
         </tbody>

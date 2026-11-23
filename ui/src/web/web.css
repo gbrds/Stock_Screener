@@ -124,3 +124,23 @@ body {
 .btn-stop:hover:not(:disabled) { border-color: var(--red); filter: brightness(1.1); }
 .btn-stop:disabled { opacity: 0.4; }
 .btn-sq { width: 11px; height: 11px; background: currentColor; border-radius: 2px; }
+
+/* ── Tables (shared StockTable, with the old dashboard's header look) ── */
+.table-wrap { overflow: visible; } /* the scrolling container is .content, so the sticky header works */
+table.data thead th { background: var(--panel-2); color: var(--text-dim); z-index: 2; }
+.sector-tag {
+  font-size: 10.5px; color: var(--text-dim);
+  border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; font-family: var(--mono);
+}
+td.sigcell { width: 0; padding-left: 14px; }
+.sigdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--dot-none); }
+.sigdot.buy   { background: var(--green); }
+.sigdot.watch { background: var(--yellow); }
+.sigdot.trap  { background: var(--red); }
+
+/* ── Summary strips ── */
+.strip { display: flex; border-bottom: 1px solid var(--border); background: var(--panel); }
+.stat { padding: 13px 22px; border-right: 1px solid var(--border-soft); min-width: 130px; }
+.stat-label { font-size: 10.5px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-faint); font-weight: 600; }
+.stat-val   { font-family: var(--mono); font-size: 19px; font-weight: 500; margin-top: 5px; }
+.stat-sub   { font-family: var(--mono); font-size: 11px; margin-top: 2px; }

@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react"
-import { api } from "./api"
+import { useCallback, useEffect, useRef, useState } from "react"
+import type { Stock } from "../shared/types"
+import { api, EXPORT_CSV_URL } from "./api"
 import { ICONS, SearchIcon } from "./icons"
-import type { ScanState, ViewId } from "./types"
+import { ScanStrip } from "./Strips"
+import type { ScanState, ScanStats, ViewId } from "./types"
+import { MarketScan } from "./views/MarketScan"
 
 const NAV: { id: ViewId; label: string }[] = [
   { id: "scan", label: "Market Scan" },
@@ -27,22 +30,52 @@ export function App() {
   const [view, setView] = useState<ViewId>("scan")
   const [query, setQuery] = useState("")
   const [status, setStatus] = useState<ScanState | null>(null)
+  const [sel, setSel] = useState<Stock | null>(null)
+  const [buyRows, setBuyRows] = useState<Stock[]>([])
+  const [nearMissRows, setNearMissRows] = useState<Stock[]>([]) // the screener's WATCHLIST flag
+  const [stats, setStats] = useState<Partial<ScanStats>>({})
 
-  const fetchStatus = useCallback(
-    () => api.status().then(setStatus).catch(() => {}),
+  const fetchStatus = useCallback(() => api.status().then(setStatus).catch(() => {}), [])
+  const fetchScan = useCallback(
+    () =>
+      api.scan()
+        .then((d) => { setBuyRows(d.buy || []); setNearMissRows(d.watch || []); setStats(d.stats || {}) })
+        .catch(() => {}),
     [],
   )
 
+  // Poll the status every 3 s; refresh the visible data while a scan runs and once when it ends.
+  const wasActive = useRef(false)
+  const onStatus = useRef<(s: ScanState) => void>(() => {})
+  onStatus.current = (s) => {
+    setStatus(s)
+    const isActive = !!(s.active && s.status === "running")
+    const ended = wasActive.current && !isActive
+    wasActive.current = isActive
+    if (isActive || ended) fetchScan()
+  }
+
   useEffect(() => {
-    fetchStatus()
-    const id = setInterval(fetchStatus, STATUS_POLL_MS)
+    fetchScan()
+    const tick = () => api.status().then((s) => onStatus.current(s)).catch(() => {})
+    tick()
+    const id = setInterval(tick, STATUS_POLL_MS)
     return () => clearInterval(id)
-  }, [fetchStatus])
+  }, [fetchScan])
+
+  // Refresh a view's data when it is opened.
+  useEffect(() => {
+    if (view === "scan") fetchScan()
+  }, [view, fetchScan])
 
   const running = !!(status && status.active && status.status === "running")
   const scanPct = status?.pct ?? 0
   const showSearch = view === "scan" || view === "watch" || view === "holdings" || view === "browse"
   const current = NAV.find((n) => n.id === view)!
+  const subtitles: Partial<Record<ViewId, string>> = {
+    scan: `${buyRows.length} buy · ${nearMissRows.length} near miss · sorted by PEG`,
+  }
+  const sub = subtitles[view] ?? (running ? `scanning · ${scanPct}%` : "idle")
 
   return (
     <div className="app">
@@ -66,6 +99,7 @@ export function App() {
             >
               {ICONS[n.id]}
               <span className="nav-text">{n.label}</span>
+              {n.id === "scan" && buyRows.length > 0 && <span className="nav-badge green">{buyRows.length}</span>}
               {n.id === "status" && running && <span className="nav-badge green">{scanPct}%</span>}
             </button>
           ))}
@@ -80,7 +114,7 @@ export function App() {
         <header className="topbar">
           <div>
             <h1 className="view-title">{current.label}</h1>
-            <div className="view-sub">{running ? `scanning · ${scanPct}%` : "idle"}</div>
+            <div className="view-sub">{sub}</div>
           </div>
           <div className="topbar-spacer" />
           {showSearch && (
@@ -94,13 +128,23 @@ export function App() {
               />
             </div>
           )}
+          {view === "scan" && (
+            <a className="btn btn-sm" href={EXPORT_CSV_URL} download title="Download all candidates with full financials as CSV.">
+              ⬇ Export CSV
+            </a>
+          )}
           <div className="meta-pill">
             <span className="dot" />
             <Clock />
           </div>
         </header>
+        {view === "scan" && <ScanStrip stats={stats} />}
+
         <div className="content">
-          <div className="empty">{current.label} is not ported yet.</div>
+          {view === "scan" && (
+            <MarketScan rows={[...buyRows, ...nearMissRows]} query={query} onSelect={setSel} selectedSym={sel?.sym} />
+          )}
+          {view !== "scan" && <div className="empty">{current.label} is not ported yet.</div>}
         </div>
       </main>
     </div>
