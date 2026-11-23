@@ -45,5 +45,15 @@ def seeded_db(tmp_path, _seed_template):
 
 @pytest.fixture
 def client(seeded_db):
+    """A Flask test client that sends the X-Screener header on every request, as the dashboard does."""
+    import dashboard
+    c = dashboard.app.test_client()
+    c.environ_base["HTTP_X_SCREENER"] = "1"
+    return c
+
+
+@pytest.fixture
+def bare_client(seeded_db):
+    """A Flask test client that does not send the header, like a cross-site form post."""
     import dashboard
     return dashboard.app.test_client()

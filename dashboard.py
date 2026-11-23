@@ -3,30 +3,25 @@ import io
 import os
 from datetime import datetime, timezone
 
-from flask import Flask, Response, jsonify, render_template, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory
 
 import config
 from core import scan_control, services
 from core.runtime import get_db
 from core.services import NotFoundError, ValidationError
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder=None)  # the UI is ui/dist/web, served by the routes below
 
 
 # ── Pages ─────────────────────────────────────────────────────────────────────
 
-@app.route("/")
-def index():
-    return render_template("index.html")
-
-
-# The new dashboard (ui/dist/web, built by `npm run build` in ui/). Served at /next while the old
-# frontend still owns "/"; its assets are always at /assets/ (the build uses relative URLs).
+# The dashboard UI is built by Vite (`npm run build` in ui/) and committed, so the server needs no Node.
+# The build uses relative asset URLs, which all live under /assets/.
 WEB_DIST = config.BASE_DIR / "ui" / "dist" / "web"
 
 
-@app.route("/next")
-def next_index():
+@app.route("/")
+def index():
     if not (WEB_DIST / "index.html").is_file():
         return "The dashboard UI is not built. Run `npm run build` in ui/.", 503
     return send_from_directory(WEB_DIST, "index.html", max_age=0)
@@ -39,6 +34,17 @@ def web_assets(filename):
 
 # ── API ───────────────────────────────────────────────────────────────────────
 # Routes parse input, call core.services, and return JSON. No SQL, no row-shaping.
+
+@app.before_request
+def _require_screener_header():
+    """B11: refuse state-changing /api calls that lack our custom header. A browser only sends a
+    custom header after a CORS preflight, which this server never grants, so a form post or fetch
+    from another site (e.g. a page open on the client PC) cannot reach /api/wipe and friends."""
+    if (request.path.startswith("/api/")
+            and request.method not in ("GET", "HEAD", "OPTIONS")
+            and request.headers.get("X-Screener") != "1"):
+        return jsonify({"error": "missing X-Screener header"}), 403
+
 
 @app.errorhandler(NotFoundError)
 def _not_found(e):

@@ -110,21 +110,85 @@ def test_export_csv(client):
     assert len(rows) == 1 + 7
 
 
-def test_next_serves_the_built_dashboard(client, monkeypatch, tmp_path):
+def test_index_serves_the_built_dashboard(client, monkeypatch, tmp_path):
     import dashboard
     (tmp_path / "assets").mkdir()
     (tmp_path / "index.html").write_text("<!doctype html><title>new</title>", encoding="utf-8")
     (tmp_path / "assets" / "a.js").write_text("console.log(1)", encoding="utf-8")
     monkeypatch.setattr(dashboard, "WEB_DIST", tmp_path)
-    r = client.get("/next")
+    r = client.get("/")
     assert r.status_code == 200 and b"<title>new</title>" in r.data
     assert client.get("/assets/a.js").status_code == 200
     assert client.get("/assets/../index.html").status_code == 404
     assert client.get("/assets/missing.js").status_code == 404
+    assert client.get("/static/anything").status_code == 404   # the old static folder is gone
 
 
-def test_next_without_a_build_says_so(client, monkeypatch, tmp_path):
+def test_index_without_a_build_says_so(client, monkeypatch, tmp_path):
     import dashboard
     monkeypatch.setattr(dashboard, "WEB_DIST", tmp_path / "nope")
-    r = client.get("/next")
+    r = client.get("/")
     assert r.status_code == 503 and b"npm run build" in r.data
+
+
+def test_the_committed_dashboard_build_is_served(client):
+    """The real ui/dist/web (committed, because the server has no Node) loads and has no external URLs."""
+    import re
+    r = client.get("/")
+    assert r.status_code == 200
+    html = r.get_data(as_text=True)
+    assert '<div id="root">' in html
+    assert not re.search(r"""(?:src|href)=["']https?:""", html)      # B12: nothing from the internet
+    assets = re.findall(r"""(?:src|href)=["']\./(assets/[^"']+)""", html)
+    assert assets and all(client.get("/" + a).status_code == 200 for a in assets)
+
+
+WRITES = [
+    ("post", "/api/watchlist", {"ticker": "BBBB"}),
+    ("delete", "/api/watchlist/AAAA", None),
+    ("post", "/api/holdings", {"ticker": "BBBB", "shares": 1, "avg_buy_price": 1}),
+    ("delete", "/api/holdings/1", None),
+    ("post", "/api/start", None),
+    ("post", "/api/stop", None),
+    ("post", "/api/scan-holdings", None),
+    ("post", "/api/reset-scan", None),
+    ("post", "/api/wipe", None),
+]
+
+
+def test_writes_without_the_screener_header_are_refused_b11(bare_client):
+    for method, url, body in WRITES:
+        r = getattr(bare_client, method)(url, data=json.dumps(body) if body else None, content_type="application/json")
+        assert r.status_code == 403, (method, url)
+        assert "X-Screener" in r.get_json()["error"]
+    # a form post, the cross-site case the header exists to stop
+    r = bare_client.post("/api/wipe", data={"x": "1"})
+    assert r.status_code == 403
+    # a wrong value is refused too
+    assert bare_client.post("/api/wipe", headers={"X-Screener": "0"}).status_code == 403
+
+
+def test_the_guard_changes_nothing_when_it_refuses_b11(bare_client, seeded_db):
+    before = seeded_db.get_scan_stats()
+    bare_client.post("/api/wipe")
+    assert seeded_db.get_scan_stats() == before
+
+
+def test_reads_do_not_need_the_header(bare_client):
+    for url in ("/api/scan", "/api/status", "/api/watchlist", "/api/holdings", "/api/log", "/api/browse?limit=1",
+                "/api/ticker/AAAA", "/api/scan/export.csv"):
+        assert bare_client.get(url).status_code == 200, url
+
+
+def test_a_write_with_the_header_still_works(bare_client):
+    r = bare_client.post("/api/watchlist", data=json.dumps({"ticker": "BBBB"}),
+                         content_type="application/json", headers={"X-Screener": "1"})
+    assert r.status_code == 200 and r.get_json()["ok"] is True
+
+
+def test_the_server_grants_no_cors_preflight_b11(bare_client):
+    """The header only protects us if a browser's preflight for it is never approved."""
+    r = bare_client.options("/api/wipe", headers={
+        "Origin": "https://evil.example", "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "x-screener"})
+    assert not any(h.lower().startswith("access-control-allow") for h in r.headers.keys())
