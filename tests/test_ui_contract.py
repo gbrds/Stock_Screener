@@ -25,4 +25,5 @@ def test_built_app_is_one_self_contained_file():
     html = (UI / "dist" / "mcp-app.html").read_text(encoding="utf-8")
     assert not re.search(r"<script[^>]*\ssrc=|<link[^>]*\shref=|@import|url\(\s*[\"']?https?:", html)
     assert not re.search(r"""(?:src|href)=["']https?:""", html)
-    assert [p.name for p in (UI / "dist").iterdir()] == ["mcp-app.html"]
+    # dist/ also holds the dashboard build in web/; the MCP App itself must stay a single file.
+    assert sorted(p.name for p in (UI / "dist").iterdir()) == ["mcp-app.html", "web"]

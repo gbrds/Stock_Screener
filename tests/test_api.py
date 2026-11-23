@@ -108,3 +108,23 @@ def test_export_csv(client):
     rows = list(csv.reader(io.StringIO(r.get_data(as_text=True))))
     assert rows[0][:5] == ["symbol", "company", "sector", "exchange", "flag"]
     assert len(rows) == 1 + 7
+
+
+def test_next_serves_the_built_dashboard(client, monkeypatch, tmp_path):
+    import dashboard
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<!doctype html><title>new</title>", encoding="utf-8")
+    (tmp_path / "assets" / "a.js").write_text("console.log(1)", encoding="utf-8")
+    monkeypatch.setattr(dashboard, "WEB_DIST", tmp_path)
+    r = client.get("/next")
+    assert r.status_code == 200 and b"<title>new</title>" in r.data
+    assert client.get("/assets/a.js").status_code == 200
+    assert client.get("/assets/../index.html").status_code == 404
+    assert client.get("/assets/missing.js").status_code == 404
+
+
+def test_next_without_a_build_says_so(client, monkeypatch, tmp_path):
+    import dashboard
+    monkeypatch.setattr(dashboard, "WEB_DIST", tmp_path / "nope")
+    r = client.get("/next")
+    assert r.status_code == 503 and b"npm run build" in r.data

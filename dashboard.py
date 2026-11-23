@@ -3,7 +3,7 @@ import io
 import os
 from datetime import datetime, timezone
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request, send_from_directory
 
 import config
 from core import scan_control, services
@@ -18,6 +18,23 @@ app = Flask(__name__)
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+# The new dashboard (ui/dist/web, built by `npm run build` in ui/). Served at /next while the old
+# frontend still owns "/"; its assets are always at /assets/ (the build uses relative URLs).
+WEB_DIST = config.BASE_DIR / "ui" / "dist" / "web"
+
+
+@app.route("/next")
+def next_index():
+    if not (WEB_DIST / "index.html").is_file():
+        return "The dashboard UI is not built. Run `npm run build` in ui/.", 503
+    return send_from_directory(WEB_DIST, "index.html", max_age=0)
+
+
+@app.route("/assets/<path:filename>")
+def web_assets(filename):
+    return send_from_directory(WEB_DIST / "assets", filename)
 
 
 # ── API ───────────────────────────────────────────────────────────────────────

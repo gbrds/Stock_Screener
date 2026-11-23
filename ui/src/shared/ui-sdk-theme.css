@@ -1,0 +1,19 @@
+/* Maps our tokens (tokens.css) onto UI SDK's --ui-* variables, so its components (styled by
+   @ui-sdk/core/web.css) follow the same palette. Shared by the MCP App and the dashboard. */
+
+:root {
+  --ui-background: var(--panel);
+  --ui-foreground: var(--text);
+  --ui-muted: var(--panel-2);
+  --ui-muted-foreground: var(--text-dim);
+  --ui-border: var(--border);
+  --ui-input: var(--border);
+  --ui-primary: var(--text);
+  --ui-primary-foreground: var(--bg);
+  --ui-destructive: var(--red);
+  --ui-ring: var(--elevated);
+  --ui-ring-border: var(--text-faint);
+  --ui-radius: 6px;
+  --ui-font-sans: var(--sans);
+  --ui-font-mono: var(--mono);
+}

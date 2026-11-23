@@ -1,22 +1,4 @@
-/* MCP App layout, plus the mapping from our tokens onto UI SDK's --ui-* variables so its components
-   (styled by @ui-sdk/core/web.css) follow the same palette and the host's light / dark theme. */
-
-:root {
-  --ui-background: var(--panel);
-  --ui-foreground: var(--text);
-  --ui-muted: var(--panel-2);
-  --ui-muted-foreground: var(--text-dim);
-  --ui-border: var(--border);
-  --ui-input: var(--border);
-  --ui-primary: var(--text);
-  --ui-primary-foreground: var(--bg);
-  --ui-destructive: var(--red);
-  --ui-ring: var(--elevated);
-  --ui-ring-border: var(--text-faint);
-  --ui-radius: 6px;
-  --ui-font-sans: var(--sans);
-  --ui-font-mono: var(--mono);
-}
+/* MCP App layout. UI SDK token mapping lives in ../shared/ui-sdk-theme.css. */
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }

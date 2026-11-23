@@ -5,7 +5,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build:app": "vite build",
-    "build:web": "echo \"build:web is a stub until Phase 4\"",
+    "build:web": "vite build --mode web",
     "build": "npm run build:app && npm run build:web"
   },
   "dependencies": {
