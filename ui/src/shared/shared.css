@@ -1,6 +1,13 @@
 /* Styles for the shared components (StockTable, FlagBadge, StockDetail). Rules ported from
    templates/index.html (table.data, .badge, .kv, drawer sections), tokens from tokens.css. */
 
+/* Scrollbars: the old dashboard's look (templates/index.html), but the 2px gap is transparent
+   instead of --bg so it sits right on the panel, drawer and page backgrounds alike. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--scroll-thumb); background-clip: padding-box; border: 2px solid transparent; border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); background-clip: padding-box; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+
 .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .up { color: var(--up); }
 .down { color: var(--down); }
