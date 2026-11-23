@@ -33,7 +33,7 @@ Three goals, in the order they get built:
 | 1 | Backend foundation: tests, service layer, bug fixes | L | ☑ (2026-11-17) |
 | 2 | MCP server (text tools), mounted at `/mcp` | M | ☑ 2026-11-19 (Claude Desktop check reported by owner as "overall all seemed success"; see Phase 2 notes) |
 | 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☑ 2026-11-23 (Claude Desktop check reported by owner as "overall ok", no errors; see Phase 3 notes) |
-| 4 | Web dashboard migration to Vite + React 19 + UI SDK | L | ☑ 2026-11-23, **gate passed; the two NEEDS HUMAN checks (click-through on a seeded DB, deploy + real-data check) are NOT yet done** (see Phase 4 notes) |
+| 4 | Web dashboard migration to Vite + React 19 + UI SDK | L | ☑ 2026-11-23 (owner ran the app locally on `data/demo.db` and the Claude Desktop check, reported "All looks good"; **deploy to the server + real-data check not yet reported**; see Phase 4 notes) |
 | 5 | Repo hygiene | S | ☐ |
 
 ---
@@ -651,7 +651,9 @@ Plus a written parity checklist in the hand-off: every `fetch(` call site that e
 
 ### Notes from implementation
 
-**Done 2026-11-23 by Claude Sonnet 5.5. Eight commits, one per plan step: `2d78799` shell, `8e77ce5` Market Scan, `83ca738` Browse, `5096082` Watchlist, `14a9339` Holdings, `7684cbe` Scan Status (+ Scan Log, a nav item the plan does not list), `8f5ec80` detail drawer, `dd91a58` switch-over. That is the plan's order. Not pushed. The gate was run and passes; the NEEDS HUMAN checks were not done, so the Status tick is conditional.**
+**Owner check, 2026-11-23: after the server was started locally on `data/demo.db`, the owner reported "All looks good". That is a one-line summary: it was not itemised, so I do not know which dashboard views or which Desktop steps (light theme, frame height, toast overlap) were looked at. Deploy to the real server and a look at real scan data are still outstanding.**
+
+**Done 2026-11-23 by Claude Sonnet 5.5. Eight commits, one per plan step: `2d78799` shell, `8e77ce5` Market Scan, `83ca738` Browse, `5096082` Watchlist, `14a9339` Holdings, `7684cbe` Scan Status (+ Scan Log, a nav item the plan does not list), `8f5ec80` detail drawer, `dd91a58` switch-over. That is the plan's order. Not pushed. The gate was run and passes; see the owner-check note above for the NEEDS HUMAN items.**
 
 **Deploy:** `git pull` and restart on the server. **No new Python dependency and no Node on the server:** `ui/dist/web/` is committed (as is `ui/dist/mcp-app.html`). After the restart, hard-refresh the dashboard tab once. Claude Desktop needs a full restart to pick up the rebuilt `mcp-app.html` (it caches the resource, per Phase 0); the App's behaviour is unchanged (see "MCP App" below).
 
