@@ -2,6 +2,13 @@
    (row signal "dot", accent "vivid", density "tight", sidebar "labeled"). Tokens: ../shared/tokens.css.
    The dashboard is dark only, as before. */
 
+/* IBM Plex, bundled by the build (main.tsx) so the page renders offline. The MCP App keeps the system
+   stacks from tokens.css: its sandbox blocks external loads. */
+:root {
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
