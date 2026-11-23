@@ -6,11 +6,13 @@ import { AddWatchDialog } from "./AddWatchDialog"
 import { api, EXPORT_CSV_URL, messageOf } from "./api"
 import { ICONS, SearchIcon } from "./icons"
 import { HoldingsStrip, ScanStrip } from "./Strips"
-import type { HoldingRow, ScanState, ScanStats, ViewId, WatchRow } from "./types"
+import type { HoldingRow, LogLine, ScanState, ScanStats, ViewId, WatchRow } from "./types"
 import { useBrowse } from "./useBrowse"
 import { Browse } from "./views/Browse"
 import { Holdings } from "./views/Holdings"
 import { MarketScan } from "./views/MarketScan"
+import { ScanLog } from "./views/ScanLog"
+import { ScanStatusView } from "./views/ScanStatusView"
 import { Watchlist } from "./views/Watchlist"
 
 const NAV: { id: ViewId; label: string }[] = [
@@ -46,9 +48,11 @@ export function App() {
   const [holdings, setHoldings] = useState<HoldingRow[]>([])
   const [holdingDialog, setHoldingDialog] = useState(false)
   const [holdingsRefreshing, setHoldingsRefreshing] = useState(false)
+  const [logLines, setLogLines] = useState<LogLine[]>([])
+  const [scanStarting, setScanStarting] = useState(false)
   const browse = useBrowse(view === "browse", query)
 
-  const fetchStatus = useCallback(() => api.status().then(setStatus).catch(() => {}), [])
+  const fetchLog = useCallback(() => api.log().then(setLogLines).catch(() => {}), [])
   const fetchScan = useCallback(
     () =>
       api.scan()
@@ -107,26 +111,71 @@ export function App() {
     const isActive = !!(s.active && s.status === "running")
     const ended = wasActive.current && !isActive
     wasActive.current = isActive
-    if (isActive || ended) fetchScan()
+    if (isActive) setScanStarting(false)
+    if (isActive || ended) { fetchScan(); fetchLog() }
+    if (ended) setScanStarting(false)
     if (isActive && view === "browse") browse.refresh()
   }
+  const pollStatus = useCallback(() => api.status().then((s) => onStatus.current(s)).catch(() => {}), [])
 
   useEffect(() => {
     fetchScan()
     fetchWatchlist()
     fetchHoldings()
-    const tick = () => api.status().then((s) => onStatus.current(s)).catch(() => {})
-    tick()
-    const id = setInterval(tick, STATUS_POLL_MS)
+    fetchLog()
+    pollStatus()
+    const id = setInterval(pollStatus, STATUS_POLL_MS)
     return () => clearInterval(id)
-  }, [fetchScan, fetchWatchlist, fetchHoldings])
+  }, [fetchScan, fetchWatchlist, fetchHoldings, fetchLog, pollStatus])
+
+  // After Start, poll every 500 ms (up to 15 s) until the scan shows up as running.
+  const fastPoll = useRef<ReturnType<typeof setInterval> | null>(null)
+  const startScan = async () => {
+    setScanStarting(true)
+    if (fastPoll.current) clearInterval(fastPoll.current)
+    let ticks = 0
+    fastPoll.current = setInterval(() => {
+      pollStatus()
+      ticks++
+      if (ticks >= 30 || wasActive.current) {
+        if (fastPoll.current) clearInterval(fastPoll.current)
+        setScanStarting(false)
+      }
+    }, 500)
+    try {
+      await api.startScan()
+    } catch (e) {
+      if (fastPoll.current) clearInterval(fastPoll.current)
+      setScanStarting(false)
+      toast.error("Could not start the scan", { description: messageOf(e) })
+    }
+  }
+
+  const stopScan = async () => {
+    try {
+      await api.stopScan()
+      toast.info("Stop requested", { description: "The scan halts after the current batch." })
+      setTimeout(pollStatus, 400)
+    } catch (e) {
+      toast.error("Could not stop the scan", { description: messageOf(e) })
+    }
+  }
+
+  // After a wipe or reset: re-read everything the scan owns.
+  const scanChanged = () => {
+    setScanStarting(false)
+    pollStatus()
+    fetchScan()
+    fetchLog()
+  }
 
   // Refresh a view's data when it is opened.
   useEffect(() => {
     if (view === "scan") fetchScan()
     if (view === "watch") fetchWatchlist()
     if (view === "holdings") fetchHoldings()
-  }, [view, fetchScan, fetchWatchlist, fetchHoldings])
+    if (view === "log") fetchLog()
+  }, [view, fetchScan, fetchWatchlist, fetchHoldings, fetchLog])
 
   const running = !!(status && status.active && status.status === "running")
   const scanPct = status?.pct ?? 0
@@ -136,6 +185,8 @@ export function App() {
     scan: `${buyRows.length} buy · ${nearMissRows.length} near miss · sorted by PEG`,
     watch: `${watchRows.length} pinned · user curated`,
     holdings: `${holdings.length} positions`,
+    status: running ? `scanning · ${scanPct}%` : "idle",
+    log: `${logLines.length} entries`,
     browse: `${browse.total.toLocaleString()} matching · page ${browse.page + 1} of ${browse.totalPages} · sorted by PEG`,
   }
   const sub = subtitles[view] ?? (running ? `scanning · ${scanPct}%` : "idle")
@@ -235,7 +286,10 @@ export function App() {
               onSelect={setSel} selectedSym={sel?.sym}
             />
           )}
-          {!["scan", "watch", "browse", "holdings"].includes(view) && <div className="empty">{current.label} is not ported yet.</div>}
+          {view === "status" && (
+            <ScanStatusView status={status} stats={stats} scanStarting={scanStarting} onStart={startScan} onStop={stopScan} onChanged={scanChanged} />
+          )}
+          {view === "log" && <ScanLog lines={logLines} />}
         </div>
       </main>
 
