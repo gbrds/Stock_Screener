@@ -4,6 +4,7 @@ import type { Stock } from "../shared/types"
 import { AddHoldingDialog } from "./AddHoldingDialog"
 import { AddWatchDialog } from "./AddWatchDialog"
 import { api, EXPORT_CSV_URL, messageOf } from "./api"
+import { DetailDrawer } from "./DetailDrawer"
 import { ICONS, SearchIcon } from "./icons"
 import { HoldingsStrip, ScanStrip } from "./Strips"
 import type { HoldingRow, LogLine, ScanState, ScanStats, ViewId, WatchRow } from "./types"
@@ -39,7 +40,7 @@ export function App() {
   const [view, setView] = useState<ViewId>("scan")
   const [query, setQuery] = useState("")
   const [status, setStatus] = useState<ScanState | null>(null)
-  const [sel, setSel] = useState<Stock | null>(null)
+  const [sel, setSel] = useState<Stock | HoldingRow | null>(null)
   const [buyRows, setBuyRows] = useState<Stock[]>([])
   const [nearMissRows, setNearMissRows] = useState<Stock[]>([]) // the screener's WATCHLIST flag
   const [stats, setStats] = useState<Partial<ScanStats>>({})
@@ -292,6 +293,13 @@ export function App() {
           {view === "log" && <ScanLog lines={logLines} />}
         </div>
       </main>
+
+      <DetailDrawer
+        row={sel}
+        watchedSyms={watchRows.map((r) => r.sym)}
+        onClose={() => setSel(null)}
+        onAddWatch={(sym) => { setSel(null); setWatchDialog(sym) }}
+      />
 
       {watchDialog !== null && (
         <AddWatchDialog prefill={watchDialog} onClose={() => setWatchDialog(null)} onAdded={fetchWatchlist} />

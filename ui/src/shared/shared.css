@@ -90,3 +90,21 @@ table.data tbody tr.sel td { background: var(--elevated); }
 .eps-neg { fill: var(--red); opacity: 0.85; }
 .eps-val { fill: var(--text-dim); font-family: var(--mono); font-size: 8px; }
 .eps-lbl { fill: var(--text-faint); font-family: var(--mono); font-size: 7.5px; }
+
+/* ── UI SDK parts used by StockDetail and the drawer that holds it ── */
+/* web.css styles every tooltip trigger as a bordered button; metric labels should read as text. */
+.kv [data-slot="tooltip-trigger"] {
+  display: inline; height: auto; padding: 0; border: 0; background: none;
+  font-size: 12px; font-weight: 400; color: var(--text-dim);
+  text-decoration: underline dotted var(--text-faint); text-underline-offset: 3px; cursor: help;
+}
+.kv [data-slot="tooltip-trigger"]:hover:not([data-disabled]) { background: none; color: var(--text); }
+
+/* Drawer: web.css gives a 20rem right-hand sheet; make it scroll and a little wider. */
+[data-slot="drawer-content"] { overflow-y: auto; gap: 8px; }
+[data-slot="drawer-content"]:is([data-side="left"], [data-side="right"]) { width: 24rem; }
+.drawer-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.drawer-bar [data-slot="drawer-title"] {
+  margin: 0; font-size: 10px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-faint);
+}
+.kv .k.plain { cursor: default; }

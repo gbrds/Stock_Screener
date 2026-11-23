@@ -99,7 +99,12 @@ export function EpsChart({ history }: { history: (number | null)[] }) {
   )
 }
 
-export function StockDetail({ stock: s, actions }: { stock: Stock; actions?: ReactNode }) {
+export function StockDetail({ stock: s, position, actions }: {
+  stock: Stock
+  /** Holdings context (shares, cost), shown as a "Position" section ahead of the metrics. */
+  position?: { label: string; value: string }[]
+  actions?: ReactNode
+}) {
   const trapped = s.trap_flag === 1 || s.signal === "trap"
   return (
     <div className="detail">
@@ -116,6 +121,18 @@ export function StockDetail({ stock: s, actions }: { stock: Stock; actions?: Rea
           <div className="trap-title">⚠ TRAP VETO</div>
           <div>{s.trap_reason || "Demoted: recent earnings are rolling over."}</div>
         </div>
+      )}
+
+      {position && position.length > 0 && (
+        <section>
+          <h3 className="section-title">Position</h3>
+          {position.map((p) => (
+            <div className="kv" key={p.label}>
+              <span className="k plain">{p.label}</span>
+              <span className="v">{p.value}</span>
+            </div>
+          ))}
+        </section>
       )}
 
       {sections(s).map(([title, rows]) => (
