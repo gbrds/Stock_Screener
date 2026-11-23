@@ -17,3 +17,12 @@
   --ui-font-sans: var(--sans);
   --ui-font-mono: var(--mono);
 }
+
+/* Rules web.css does not provide: it does not define [data-slot="visually-hidden"] (Pagination's
+   Previous / Next need it), and the page list and segmented control need a little layout. */
+.sr-only, [data-slot="visually-hidden"] {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+[data-slot="segmented-control"] { align-self: flex-start; max-width: 100%; overflow-x: auto; }
+[data-slot="pagination-list"] { display: flex; gap: 4px; justify-content: center; list-style: none; margin: 0; padding: 0; }

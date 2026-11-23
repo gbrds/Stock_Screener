@@ -4,6 +4,8 @@ import { api, EXPORT_CSV_URL } from "./api"
 import { ICONS, SearchIcon } from "./icons"
 import { ScanStrip } from "./Strips"
 import type { ScanState, ScanStats, ViewId } from "./types"
+import { useBrowse } from "./useBrowse"
+import { Browse } from "./views/Browse"
 import { MarketScan } from "./views/MarketScan"
 
 const NAV: { id: ViewId; label: string }[] = [
@@ -34,6 +36,7 @@ export function App() {
   const [buyRows, setBuyRows] = useState<Stock[]>([])
   const [nearMissRows, setNearMissRows] = useState<Stock[]>([]) // the screener's WATCHLIST flag
   const [stats, setStats] = useState<Partial<ScanStats>>({})
+  const browse = useBrowse(view === "browse", query)
 
   const fetchStatus = useCallback(() => api.status().then(setStatus).catch(() => {}), [])
   const fetchScan = useCallback(
@@ -53,6 +56,7 @@ export function App() {
     const ended = wasActive.current && !isActive
     wasActive.current = isActive
     if (isActive || ended) fetchScan()
+    if (isActive && view === "browse") browse.refresh()
   }
 
   useEffect(() => {
@@ -74,6 +78,7 @@ export function App() {
   const current = NAV.find((n) => n.id === view)!
   const subtitles: Partial<Record<ViewId, string>> = {
     scan: `${buyRows.length} buy · ${nearMissRows.length} near miss · sorted by PEG`,
+    browse: `${browse.total.toLocaleString()} matching · page ${browse.page + 1} of ${browse.totalPages} · sorted by PEG`,
   }
   const sub = subtitles[view] ?? (running ? `scanning · ${scanPct}%` : "idle")
 
@@ -144,7 +149,14 @@ export function App() {
           {view === "scan" && (
             <MarketScan rows={[...buyRows, ...nearMissRows]} query={query} onSelect={setSel} selectedSym={sel?.sym} />
           )}
-          {view !== "scan" && <div className="empty">{current.label} is not ported yet.</div>}
+          {view === "browse" && (
+            <Browse
+              rows={browse.rows} total={browse.total} flag={browse.flag} onFlag={browse.setFlag}
+              page={browse.page} totalPages={browse.totalPages} onPage={browse.setPage}
+              onSelect={setSel} selectedSym={sel?.sym}
+            />
+          )}
+          {view !== "scan" && view !== "browse" && <div className="empty">{current.label} is not ported yet.</div>}
         </div>
       </main>
     </div>
