@@ -580,6 +580,8 @@ Behaviour (how it maps to step 3.2):
 5. **The page has `min-height: 460px`** so the drawer (which is as tall as the iframe) is usable on a short list. Claude Desktop's real inline frame height and whether it honours auto-resize are unknown; this is the thing most likely to look different there.
 6. Toasts are bottom-left with a width capped to leave room for a 24rem drawer; in a frame narrower than about 600 px a toast still overlaps the drawer's left edge (seen at 520 px; it covers part of the left of the watchlist button, nothing is unreachable once it times out).
 7. `build:web` is the stub the plan asked for. `vite.config.ts` builds only `mcp-app.html`; Phase 4 will need its own config or a mode switch.
+8. **Scrollbars follow the old dashboard** (`::-webkit-scrollbar`, 10 px, rounded thumb), via `--scroll-thumb` tokens with a light variant; added after the owner found the default one "weird" in Claude Desktop. The 2 px gap is transparent rather than `--bg`, so it sits on any background. Checked in Chromium (dark: clearly visible; light: faint, thumb `#c4c4cc` on `#f6f6f8`), not in Desktop.
+9. **Toast lifetime (owner asked whether they ever disappear).** Library default is 5 s, and the timer pauses while the pointer or focus is inside the toast region **or the window is inactive**. Measured in the mock host: pointer elsewhere -> gone after 5.3 s; focus moved out of the iframe (what "Ask Claude" does when Desktop fills its chat box) -> still present after 20 s. So a toast can outlive 5 s until the user clicks back into the frame. **Not changed**, waiting for the owner's choice: a hard backup `toast.dismiss(id)` timer (e.g. 8 s), and/or a close button on the toast.
 
 **What I ran to check (this is also the gate):**
 
