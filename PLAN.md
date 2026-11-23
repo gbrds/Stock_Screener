@@ -33,7 +33,7 @@ Three goals, in the order they get built:
 | 1 | Backend foundation: tests, service layer, bug fixes | L | ☑ (2026-11-17) |
 | 2 | MCP server (text tools), mounted at `/mcp` | M | ☑ 2026-11-19 (Claude Desktop check reported by owner as "overall all seemed success"; see Phase 2 notes) |
 | 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☑ 2026-11-23 (Claude Desktop check reported by owner as "overall ok", no errors; see Phase 3 notes) |
-| 4 | Web dashboard migration to Vite + React 19 + UI SDK | L | ☐ |
+| 4 | Web dashboard migration to Vite + React 19 + UI SDK | L | ☑ 2026-11-23, **gate passed; the two NEEDS HUMAN checks (click-through on a seeded DB, deploy + real-data check) are NOT yet done** (see Phase 4 notes) |
 | 5 | Repo hygiene | S | ☐ |
 
 ---
@@ -650,7 +650,73 @@ venv/Scripts/python.exe -m pytest -q
 Plus a written parity checklist in the hand-off: every `fetch(` call site that existed in `static/app.jsx` before the port, and where its replacement lives. **NEEDS HUMAN:** click through all views on a seeded DB; then deploy to the server and check against real data.
 
 ### Notes from implementation
-_(empty)_
+
+**Done 2026-11-23 by Claude Sonnet 5.5. Eight commits, one per plan step: `2d78799` shell, `8e77ce5` Market Scan, `83ca738` Browse, `5096082` Watchlist, `14a9339` Holdings, `7684cbe` Scan Status (+ Scan Log, a nav item the plan does not list), `8f5ec80` detail drawer, `dd91a58` switch-over. That is the plan's order. Not pushed. The gate was run and passes; the NEEDS HUMAN checks were not done, so the Status tick is conditional.**
+
+**Deploy:** `git pull` and restart on the server. **No new Python dependency and no Node on the server:** `ui/dist/web/` is committed (as is `ui/dist/mcp-app.html`). After the restart, hard-refresh the dashboard tab once. Claude Desktop needs a full restart to pick up the rebuilt `mcp-app.html` (it caches the resource, per Phase 0); the App's behaviour is unchanged (see "MCP App" below).
+
+What exists now:
+
+- `ui/index.html` + `ui/src/web/` (entry `main.tsx`, `App.tsx`, `api.ts`, `types.ts`, `columns.tsx`, `useSort.ts`, `useBrowse.ts`, `Strips.tsx`, `icons.tsx`, `DetailDrawer.tsx`, `AddWatchDialog.tsx`, `AddHoldingDialog.tsx`, `views/*`, `web.css`). `npm run build:web` = `vite build --mode web` -> `ui/dist/web/` (`index.html` + `assets/`, relative URLs); `npm run build` runs both builds. `vite.config.ts` switches on `--mode web`; the MCP App build now has `emptyOutDir: false` so it no longer deletes `dist/web`.
+- `dashboard.py`: `/` serves `ui/dist/web/index.html` (503 with a "run `npm run build`" message if missing), `/assets/<path>` serves the hashed files, `static_folder=None`. `static/`, `templates/` and the `/next` route are deleted. `render_template` is no longer imported.
+- **B11 fixed:** `before_request` returns 403 `{"error": "missing X-Screener header"}` for any non-GET/HEAD/OPTIONS request under `/api/` that lacks `X-Screener: 1`. `api.ts` sends it on every non-GET. It was added in the switch-over commit, not at step 1, because the old frontend (kept alive at `/` until then) cannot send it.
+- **B12 fixed:** the page contacts only its own origin (checked by recording every request host in Chromium: `['127.0.0.1:5055']`), loads no fonts or scripts from the internet, and `tests/test_api.py::test_the_committed_dashboard_build_is_served` asserts `index.html` has no external `src`/`href`.
+- **UI SDK used** (all five from Phase 3 plus four new): Drawer (detail), Segmented Control + Pagination (Browse), Toast (every POST), Dialog + Field + Input (add to watchlist), Dialog + Field + Input + Number Input (add holding), Alert Dialog (wipe), Progress (scan bar). Nav stays plain buttons; tables are the shared hand-rolled `StockTable`.
+- **Shared code changed (the MCP App imports it):** `StockTable` is generic now (`columns`, `rowKey`, `Column.cellClass/hideLabel`; the defaults reproduce the MCP App's table), `StockDetail` takes an optional `position` (the holdings "Position" section), the `--ui-*` token mapping moved to `src/shared/ui-sdk-theme.css`, and the drawer/tooltip/segmented/pagination/sr-only rules moved from `mcp-app.css` to `shared.css` / `ui-sdk-theme.css`. `ui/dist/mcp-app.html` was rebuilt and committed (754,892 bytes; HEAD before Phase 4 was 754,369).
+- **MCP App re-checked after those changes** with a mock host (a throwaway harness in the session scratchpad, not committed; it answers the ext-apps handshake and replays results recorded from the real `mcp_server` tools on a seeded DB; **not Claude Desktop**), in dark and light: list renders (AAAA, BBBB), Trap filter, sort header sets `aria-sort`, row click opens the drawer with the trap banner and five sections, "Ask Claude" sends one `ui/message` containing TRPA, no console errors. `tests/test_ui_contract.py` now expects `dist/` to hold exactly `mcp-app.html` and `web/`.
+
+**Parity checklist: every `fetch(` in `static/app.jsx` before the port (17; `views.jsx` had none) and where it lives now.** All requests go through `ui/src/web/api.ts`.
+
+| `static/app.jsx` line (old) | Call | Now |
+|---|---|---|
+| 118 | POST `/api/reset-scan` | `api.resetScan`, `views/ScanStatusView.tsx` `ResetScanCard` |
+| 144 | POST `/api/wipe` | `api.wipeScan`, `ScanStatusView.tsx` `WipeScanCard` (Alert Dialog) |
+| 212 | GET `/api/ticker/<sym>` | `api.ticker`, `DetailDrawer.tsx` |
+| 326 | POST `/api/watchlist` | `api.addWatch`, `AddWatchDialog.tsx` |
+| 381 | POST `/api/holdings` | `api.addHolding`, `AddHoldingDialog.tsx` |
+| 468 | GET `/api/scan` | `api.scan`, `App.fetchScan` |
+| 474 | GET `/api/holdings` | `api.holdings`, `App.fetchHoldings` |
+| 480, 521 | GET `/api/status` (one-off and 3 s poll) | `api.status`, `App.pollStatus` (one function now) |
+| 486 | GET `/api/log` | `api.log`, `App.fetchLog` |
+| 492 | GET `/api/watchlist` | `api.watchlist`, `App.fetchWatchlist` |
+| 501 | GET `/api/browse?...` | `api.browse`, `useBrowse.ts` |
+| 571 | POST `/api/start` | `api.startScan`, `App.startScan` |
+| 583 | POST `/api/stop` | `api.stopScan`, `App.stopScan` |
+| 591 | POST `/api/scan-holdings` | `api.scanHoldings`, `App.refreshHoldings` |
+| 722 | DELETE `/api/watchlist/<sym>` | `api.removeWatch`, `App.removeWatch` |
+| 727 | DELETE `/api/holdings/<id>` | `api.deleteHolding`, `App.deleteHolding` |
+| 689 (`href`, not a fetch) | `/api/scan/export.csv` download | `EXPORT_CSV_URL` in `api.ts`, the "Export CSV" link in `App.tsx` |
+
+**Deviations and judgment calls (veto any):**
+
+1. **Fonts: system stacks, no IBM Plex.** The plan says self-hosting needs `@fontsource/ibm-plex-*`, "not yet approved; ask the owner, or fall back to system fonts". I fell back. The look differs slightly from the old page (it loaded IBM Plex from Google Fonts). Approve the two packages and it is a two-import change in `main.tsx` plus the `--sans`/`--mono` tokens.
+2. **Reset Stuck Scan has no confirm.** The plan's mapping table lists "two-click confirm in `WipeScanCard`, `ResetScanCard` -> Alert Dialog", but the old `ResetScanCard` had no confirm (it called the API directly) and the action is non-destructive. Only Wipe got an Alert Dialog (default focus on Cancel, Escape cancels). Reset now shows a toast.
+3. **The detail drawer is modal** (the UI SDK default, as in the MCP App). The old drawer was a non-modal side panel: you could click another row while it was open. Now an outside click closes it first. `modal={false}` would restore the old behaviour but loses the focus trap. When a tooltip is open inside the drawer, the first Escape closes the tooltip and the second closes the drawer (measured: 2 presses after tabbing onto a label).
+4. **Sorting puts missing values last in both directions.** The old `useSort` sorted ascending and then `.reverse()`d, so descending put nulls first. The signal-dot column is no longer sortable (it had an empty header). The Watchlist header gains the dot column the old header was missing (the old header had 13 cells over 14 body cells, so the columns were misaligned).
+5. **Kept as before, though they may be unintended:** Market Scan shows buy + near-miss (WATCHLIST) only, trap-demoted are not in that table (they are in Browse and the strip); sorting inside Browse is client-side on the current 100-row page; the "scan meta" text (batch size 5, sleep 12-18 s, PEG 0.6-1.0, ...) and the PEG/D/E colour thresholds are hard-coded in the UI; "1 positions" is not pluralised; "On watchlist" in the drawer still opens the add dialog.
+6. **Toasts added** for every write (watchlist add/remove, holding add/remove, start, stop, wipe, reset, holdings refresh) and for failures; the old `alert(d.error)` on the holdings refresh is a toast. GET failures stay silent, as before. Start/stop failures now say why (for example "already running" from a 409).
+7. **Number Input and fractional values.** A committed value snaps to `step`, so the default step of 1 would turn 1.5 shares into 2. Shares and price use `step 0.0001`, `largeStep 1`, up to 6 decimals, no thousands grouping, and no step buttons. Tested by typing 1.5 shares at $150.255: the API stored exactly 1.5 and 150.255.
+8. **Add dialogs** put focus on the Symbol field (`initialFocus="input"`; without it focus lands on the close button) and show server errors (for example `Unknown symbol 'ZZZZ'`) in the dialog, as the old modal did.
+9. **`dist/web` is committed only in the last commit.** The earlier commits build and run locally but `/next` on a checkout of them would 503. Only the final commit is meant to be deployed.
+10. **Bundle size.** `dist/web`: 494 kB JS (162 kB gzip) + 99 kB CSS (14 kB gzip) + a 2 kB chunk, because `@ui-sdk/core/web.css` carries every component's CSS. No tuning was done.
+11. `tests/conftest.py`: the `client` fixture sends `X-Screener: 1` (as the dashboard does); `bare_client` does not. New tests: writes without the header get 403 for all nine write routes and change nothing, reads need no header, no CORS preflight is granted, `/` and `/assets` serve, `/static/*` is gone.
+
+**What I ran (this is also the gate):**
+
+- `cd ui; npm run typecheck` -> no output, exit 0. `npm run build` -> exit 0: `dist/mcp-app.html 754.89 kB`, `dist/web/index.html 0.40 kB`, `dist/web/assets/index-JUlcJ1it.css 98.56 kB`, `sheet-presentation-BieD7Hut.js 1.86 kB`, `index-BWg8-82Q.js 493.70 kB`.
+- `venv/Scripts/python.exe -m pytest -q` -> `184 passed` (was 176). `python -c "import dashboard, batch_runner, scanner, screener, mcp_server"` -> `imports ok`.
+- A real `uvicorn` server on a seeded temp DB (never `data/screener.db`): `/` 200, `/api/scan`, `/api/status`, `/api/watchlist`, `/api/holdings`, `/api/browse?limit=5`, `/api/ticker/AAAA`, `/api/log` all 200; `/next`, `/static/app.jsx`, `/assets/x.js` 404; `POST /api/wipe` without the header 403; `POST /mcp` `initialize` 200.
+- Chromium (Playwright, headless) against that server, per view: Market Scan (sort asc/desc, filter by symbol and sector, empty state), Browse (250 synthetic rows via a mocked `/api/browse`: page 1/2/3, flag change returns to page 1, search is debounced 400 ms and sent as `q`), Watchlist (add with a note, unknown-symbol error shown in the dialog, remove, Escape closes), Holdings (strip numbers, fractional add, validation message, delete; the refresh button was clicked with `/api/scan-holdings` mocked so no real runner started), Scan Status and Log (start/stop/wipe with the three POST routes mocked so nothing ran or wiped; progress bar `aria-valuenow`, Wipe disabled while running, Alert Dialog focus on Cancel, Escape cancels with no API call, confirm sends one POST; log filter chips), Detail drawer (keyboard open, 40 Tabs stay inside, Escape returns focus to the symbol button, trap banner for TRPA, Position section for a holding, tooltip on keyboard focus, hand-off to the add dialog prefilled, a failed load shows "Could not load the details"). Every non-GET carried `X-Screener: 1`. Console errors: none (the only message was the browser logging the intentional 404).
+- **B11 in a real browser:** a page on another origin (a second local port, no request interception) tried a `fetch` POST to `/api/wipe` with the custom header: blocked by the browser (`Failed to fetch`, the preflight was never granted) and the seeded data was intact afterwards (10 scanned tickers before and after). A cross-site form post got the 403. **Caveat:** my first attempt used Playwright's `page.route` to fake the other origin and it *did* get through and wiped the scratch DB; that is Playwright's interception bypassing CORS, not the server, and the second attempt without interception is the valid one. Mentioned so nobody repeats the invalid setup.
+
+**Not verified:**
+
+- **The NEEDS HUMAN checks:** a click-through of every view on a seeded DB in the owner's own browser, and deploy + a look at real data on the server. Real scan data was never seen by me (the dev DB has no financials), so the look of the tables with real numbers, long company names, many holdings, and Browse with thousands of rows is unconfirmed.
+- Real scan behaviour (Start, Stop, holdings refresh) was only exercised against mocked responses in the browser; the Python side is covered by the Phase 1 tests.
+- Chromium only: not Firefox, Safari, a phone, or a screen reader. The page has a fixed 214 px sidebar and was only looked at at 1400 px wide.
+- Claude Desktop: the rebuilt `mcp-app.html` was checked in the mock host, not in Desktop.
+- Light theme exists only in the MCP App; the dashboard is dark only, as before.
+
 
 ---
 
