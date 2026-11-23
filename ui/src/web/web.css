@@ -168,3 +168,6 @@ table.data tbody td.note-cell { max-width: 180px; overflow: hidden; text-overflo
 .dialog-actions { display: flex; gap: 10px; margin-top: 6px; }
 .dialog-actions .btn { flex: 1; }
 .modal-error { color: var(--red); font-family: var(--mono); font-size: 11.5px; }
+
+/* Holdings signal badge: the old dashboard shows it uppercase. */
+.badge { text-transform: uppercase; font-size: 10px; letter-spacing: 0.4px; }
