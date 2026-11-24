@@ -24,10 +24,6 @@ AVG_VOLUME_MIN = 100_000      # shares
 DEBT_EQUITY_MAX = 2.0         # ratio (yfinance debtToEquity / 100)
 MIN_FISCAL_YEARS = 2          # skip tickers with fewer years of EPS history
 
-# --- Schedule ---
-FULL_SCAN_DAY = 1        # day of month for monthly full scan
-HOLDINGS_SCAN_DAY = "monday"  # weekday for weekly holdings scan
-
 # --- Autonomy ---
 # Resume a paused/ghost scan automatically when dashboard.py starts.
 AUTO_RESUME_ON_BOOT = True
