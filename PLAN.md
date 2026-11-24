@@ -34,7 +34,7 @@ Three goals, in the order they get built:
 | 2 | MCP server (text tools), mounted at `/mcp` | M | ☑ 2026-11-19 (Claude Desktop check reported by owner as "overall all seemed success"; see Phase 2 notes) |
 | 3 | MCP App (UI in Claude Desktop) + UI SDK go/no-go | M | ☑ 2026-11-23 (Claude Desktop check reported by owner as "overall ok", no errors; see Phase 3 notes) |
 | 4 | Web dashboard migration to Vite + React 19 + UI SDK | L | ☑ 2026-11-23 (owner ran the app locally on `data/demo.db` and the Claude Desktop check, reported "All looks good"; **deploy to the server + real-data check not yet reported**; see Phase 4 notes) |
-| 5 | Repo hygiene | S | ☐ |
+| 5 | Repo hygiene | S | ☑ 2026-11-24 (no NEEDS HUMAN step; see Phase 5 notes) |
 
 ---
 
@@ -732,6 +732,27 @@ Small, separate commits. Ask before deleting anything not on this list.
 - Commit the pending deletion of `StockScreener_SPEC.md`.
 - Remove `FULL_SCAN_DAY` and `HOLDINGS_SCAN_DAY` from `config.py` (no Python file reads them).
 - Add a short `README.md`: what it is, how to start it, how to connect Claude Desktop, how to build the UI, how to run tests.
+
+### Notes from implementation
+
+**Done 2026-11-24 by Claude Sonnet 5.5. Five commits, not pushed: `134ff78` UI Example, `33ae59d` scratch scripts, `d72ea0d` root listing files, `0f49303` config constants, `a285e86` README.** The phase has no gate of its own; I used the one that fits a pure-deletion phase (below). It involves no FastMCP, ext-apps or UI SDK code, so there were no library docs to read.
+
+- **`StockScreener_SPEC.md`: nothing to do.** Already deleted and committed as `1ef662e` (noted under Phase 1). Not re-done.
+- **Before deleting I grepped the tree** (excluding `venv`, `ui/node_modules`, `ui/dist`, `.git`) for every name on the list. The only hits were the files themselves, `ticker_fetcher.py` (it reads `data/nasdaqlisted.txt` and `data/otherlisted.txt`, not the root copies) and the two constants in `config.py`. `data/nasdaqlisted.txt` and `data/otherlisted.txt` exist on this machine; `data/` is gitignored, so `fetch_and_load()` calls `_download()` for both files on every run (`ticker_fetcher.py:138-139`), so a missing copy is re-downloaded; this is from reading the code, I did not run it.
+- **README** was written from facts already in this file and the code (start command, `--allow-http`, restart-Desktop-after-rebuild, build and test commands, tool list). It uses `<server-ip>` instead of the owner's address. **I did not execute the README's commands as written** beyond what earlier phases ran (`pytest`, `npm run build`, `seed_demo.py`, `python dashboard.py`); the Claude Desktop JSON is the Phase 0/2 entry.
+- **Left alone on purpose:** the untracked `spike/` folder (only gitignored leftovers: `spike/ui/node_modules`, `spike/venv`; the spike code itself lives on branch `spike/mcp-app`) and `__pycache__`. They were not on the list; the owner can delete `spike/` by hand.
+- **Git warning, harmless:** `README.md` is committed with LF and Git on this machine will convert to CRLF on checkout (no `.gitattributes` exists).
+
+**What I ran (this is the gate for this phase):**
+
+- `venv/Scripts/python.exe -m pytest -q` -> `184 passed in 22.38s`.
+- `venv/Scripts/python.exe -c "import dashboard, batch_runner, scanner, screener, mcp_server, ticker_fetcher"` -> `imports ok`.
+- `git grep -nE "FULL_SCAN_DAY|HOLDINGS_SCAN_DAY|explore_tickers|explore_yfinance|check_scan|UI Example" -- . ':!PLAN.md'` -> no matches.
+- `git ls-files | grep -v /` -> `.gitignore PLAN.md README.md batch_runner.py config.py dashboard.py mcp_server.py pytest.ini requirements-dev.txt requirements.txt scanner.py screener.py ticker_fetcher.py`.
+
+**Not run:** `npm run typecheck` / `npm run build`: no UI file changed in this phase.
+
+**Server deploy:** `git pull` and restart; nothing to install. The deleted root `nasdaqlisted.txt` / `otherlisted.txt` are removed by the pull, which is safe because the app reads `data/`.
 
 ---
 
