@@ -37,6 +37,35 @@ def spawned(monkeypatch):
     return calls
 
 
+# ── _spawn_runner (Popen faked; BASE_DIR moved so data/scan.log is never the real one) ──
+
+@pytest.fixture
+def popen(monkeypatch, tmp_path):
+    (tmp_path / "data").mkdir()
+    monkeypatch.setattr(config, "BASE_DIR", tmp_path)
+    calls = []
+    monkeypatch.setattr(scan_control.subprocess, "Popen", lambda cmd, **kw: calls.append((cmd, kw)))
+    return calls
+
+
+def test_spawn_on_linux_detaches_without_windows_flags(popen, monkeypatch):
+    monkeypatch.setattr(scan_control.sys, "platform", "linux")
+    monkeypatch.delattr(scan_control.subprocess, "CREATE_NEW_CONSOLE", raising=False)
+    scan_control._spawn_runner("--holdings")
+    ((cmd, kw),) = popen
+    assert cmd[1].endswith("batch_runner.py") and cmd[2:] == ["--holdings"]
+    assert kw["start_new_session"] is True and "creationflags" not in kw
+    assert kw["stdout"] is scan_control.subprocess.DEVNULL
+
+
+def test_spawn_on_windows_opens_a_new_console(popen, monkeypatch):
+    monkeypatch.setattr(scan_control.sys, "platform", "win32")
+    monkeypatch.setattr(scan_control.subprocess, "CREATE_NEW_CONSOLE", 16, raising=False)
+    scan_control._spawn_runner()
+    ((cmd, kw),) = popen
+    assert kw["creationflags"] == 16 and "start_new_session" not in kw
+
+
 # ── claim_scan ────────────────────────────────────────────────────────────────
 
 def test_fresh_claim_creates_a_running_live_scan(seeded_db):

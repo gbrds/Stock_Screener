@@ -27,11 +27,22 @@ def is_live() -> bool:
 
 
 def _spawn_runner(*extra_args) -> None:
-    subprocess.Popen(
-        [sys.executable, str(config.BASE_DIR / "batch_runner.py"), *extra_args],
-        creationflags=subprocess.CREATE_NEW_CONSOLE,
-        cwd=str(config.BASE_DIR),
-    )
+    cmd = [sys.executable, str(config.BASE_DIR / "batch_runner.py"), *extra_args]
+    if sys.platform == "win32":
+        subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE, cwd=str(config.BASE_DIR))
+        return
+    # No console windows on Linux: run in its own session so Ctrl+C or a closed SSH session
+    # does not reach it. The runner logs to data/scan.log itself; stderr goes there too so a
+    # crash before logging starts is not lost. Stop it with the Stop button / --stop.
+    with open(config.BASE_DIR / "data" / "scan.log", "a", encoding="utf-8") as err:
+        subprocess.Popen(
+            cmd,
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=err,
+            cwd=str(config.BASE_DIR),
+        )
 
 
 def status() -> dict:
