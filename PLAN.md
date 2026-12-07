@@ -653,7 +653,7 @@ Plus a written parity checklist in the hand-off: every `fetch(` call site that e
 
 **Owner check, 2026-11-23: after the server was started locally on `data/demo.db`, the owner reported "All looks good". That is a one-line summary: it was not itemised, so I do not know which dashboard views or which Desktop steps (light theme, frame height, toast overlap) were looked at. Deploy to the real server and a look at real scan data are still outstanding.**
 
-**Done 2026-11-23 by Claude Sonnet 5.5. Eight commits, one per plan step: `2d78799` shell, `8e77ce5` Market Scan, `83ca738` Browse, `5096082` Watchlist, `14a9339` Holdings, `7684cbe` Scan Status (+ Scan Log, a nav item the plan does not list), `8f5ec80` detail drawer, `dd91a58` switch-over. That is the plan's order. Not pushed. The gate was run and passes; see the owner-check note above for the NEEDS HUMAN items.**
+**Done 2026-11-23 by Claude Sonnet 5.5. Eight commits, one per plan step: `3bbbd4c` shell, `c3cb3b5` Market Scan, `051e6b4` Browse, `19f3121` Watchlist, `f6315f6` Holdings, `d1cd844` Scan Status (+ Scan Log, a nav item the plan does not list), `b0bffcb` detail drawer, `6420449` switch-over. That is the plan's order. Not pushed. The gate was run and passes; see the owner-check note above for the NEEDS HUMAN items.**
 
 **Deploy:** `git pull` and restart on the server. **No new Python dependency and no Node on the server:** `ui/dist/web/` is committed (as is `ui/dist/mcp-app.html`). After the restart, hard-refresh the dashboard tab once. Claude Desktop needs a full restart to pick up the rebuilt `mcp-app.html` (it caches the resource, per Phase 0); the App's behaviour is unchanged (see "MCP App" below).
 
@@ -735,7 +735,7 @@ Small, separate commits. Ask before deleting anything not on this list.
 
 ### Notes from implementation
 
-**Done 2026-11-24 by Claude Sonnet 5.5. Five commits, not pushed: `134ff78` UI Example, `33ae59d` scratch scripts, `d72ea0d` root listing files, `0f49303` config constants, `a285e86` README.** The phase has no gate of its own; I used the one that fits a pure-deletion phase (below). It involves no FastMCP, ext-apps or UI SDK code, so there were no library docs to read.
+**Done 2026-11-24 by Claude Sonnet 5.5. Five commits, not pushed: `49ee992` UI Example, `8138b2d` scratch scripts, `7142596` root listing files, `471dff6` config constants, `a17c9df` README.** The phase has no gate of its own; I used the one that fits a pure-deletion phase (below). It involves no FastMCP, ext-apps or UI SDK code, so there were no library docs to read.
 
 - **`StockScreener_SPEC.md`: nothing to do.** Already deleted and committed as `1ef662e` (noted under Phase 1). Not re-done.
 - **Before deleting I grepped the tree** (excluding `venv`, `ui/node_modules`, `ui/dist`, `.git`) for every name on the list. The only hits were the files themselves, `ticker_fetcher.py` (it reads `data/nasdaqlisted.txt` and `data/otherlisted.txt`, not the root copies) and the two constants in `config.py`. `data/nasdaqlisted.txt` and `data/otherlisted.txt` exist on this machine; `data/` is gitignored, so `fetch_and_load()` calls `_download()` for both files on every run (`ticker_fetcher.py:138-139`), so a missing copy is re-downloaded; this is from reading the code, I did not run it.
